@@ -127,7 +127,7 @@ export function DocumentViewDialog({
           </div>
           <div className="document-heading">
             <Image
-              src="/mow-glow-logo.png"
+              src="/mow-glow-document-logo.jpeg"
               alt="Mow & Glow Property Services"
               width={172}
               height={172}
