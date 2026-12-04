@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/mg-workflow-review]
   pull_request:
 
 jobs:
@@ -13,7 +13,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -44,3 +44,53 @@ jobs:
         run: npx playwright test
         env:
           CI: true
+
+  supabase-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Ensure PostgreSQL client is available
+        run: |
+          if ! command -v psql > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Start fresh disposable Supabase stack
+        run: npx --no-install supabase start
+
+      - name: Install Chromium for authenticated browser checks
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: Verify Auth, PostgREST, Storage, SQL and browser workflows
+        run: node scripts/check-local-supabase.mjs --browser
+
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authenticated-browser-results
+          path: test-results/supabase-browser.json
+          if-no-files-found: ignore
+
+      - name: Rehearse legacy billing upgrade and forward recovery
+        run: |
+          set -euo pipefail
+          npx --no-install supabase db reset --local --version 202611151050 --no-seed
+          export PGPASSWORD=postgres
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f tests/sql/legacy-before.sql
+          npx --no-install supabase migration up --local
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f tests/sql/legacy-after.sql
+
+      - name: Stop disposable stack
+        if: always()
+        run: npx --no-install supabase stop
