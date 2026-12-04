@@ -57,7 +57,7 @@ const quoteRowSchema = z.object({
   issue_snapshot: quoteSnapshotSchema.nullable(),
   updated_at: z.string(),
 });
-const jobRowSchema = z.object({ id: z.uuid(), quote_id: z.uuid().nullable(), client_id: z.uuid(), service_address_id: z.uuid().nullable(), job_request_id: z.uuid().nullable(), status: z.enum(["unscheduled", "scheduled", "in_progress", "paused", "completed", "cancelled"]), title: z.string(), scope_of_work: z.string().nullable(), internal_instructions: z.string().nullable(), scheduled_start: z.string().nullable(), updated_at: z.string() });
+const jobRowSchema = z.object({ id: z.uuid(), quote_id: z.uuid().nullable(), client_id: z.uuid(), service_address_id: z.uuid().nullable(), job_request_id: z.uuid().nullable(), status: z.enum(["unscheduled", "scheduled", "in_progress", "paused", "completed", "cancelled"]), title: z.string(), scope_of_work: z.string().nullable(), internal_instructions: z.string().nullable(), scheduled_start: z.string().nullable(), recurring_service_id: z.uuid().nullable(), recurring_slot: z.number().nullable(), planned_start: z.string().nullable(), updated_at: z.string() });
 const invoiceSnapshotSchema = z.object({
   clientName: z.string(),
   billingName: z.string().optional(),
@@ -92,7 +92,7 @@ const invoicePaymentRowSchema = z.object({
 });
 
 const QUOTE_SELECT = "id, client_id, service_address_id, job_request_id, document_number, status, title, issue_date, valid_until, customer_message, internal_notes, customer_reference, terms_text, revision_of_quote_id, issue_snapshot, updated_at";
-const JOB_SELECT = "id, quote_id, client_id, service_address_id, job_request_id, status, title, scope_of_work, internal_instructions, scheduled_start, updated_at";
+const JOB_SELECT = "id, quote_id, client_id, service_address_id, job_request_id, status, title, scope_of_work, internal_instructions, scheduled_start, recurring_service_id, recurring_slot, planned_start, updated_at";
 const INVOICE_SELECT = "id, client_id, billing_address_id, job_id, request_id, quote_id, document_number, document_status, payment_status, issue_date, due_date, service_date, payment_instructions, internal_notes, customer_message, scope_of_work, document_terms, separates_customer_fields, duplicate_source, draft_version, external_reference, billing_name, billing_address_text, recipient_name, recipient_email, issue_snapshot, replaces_invoice_id, correction_reason, subtotal, tax_total, total, amount_paid, balance_due";
 const INVOICE_PAYMENT_SELECT = "invoice_id, id, idempotency_key, entry_kind, amount, method, status, paid_at, paid_on, reference, receipt_id, notes";
 
@@ -126,7 +126,17 @@ function groupRows<T>(rows: T[], parentId: (row: T) => string): Map<string, T[]>
 
 function formatDate(value: string | null): string { return value ? new Intl.DateTimeFormat("en-AU", { day: "2-digit", month: "short", year: "numeric", timeZone: "Australia/Brisbane" }).format(new Date(`${value}T00:00:00`)) : "—"; }
 function formatScheduledDate(value: string): { date: string; time: string; dateKey: string } { const instant = new Date(value); const parts = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(instant); const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value || ""; const dateKey = `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`; return { date: new Intl.DateTimeFormat("en-AU", { day: "2-digit", month: "short", year: "numeric", timeZone: "Australia/Brisbane" }).format(instant), time: new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: "Australia/Brisbane" }).format(instant), dateKey }; }
-function mapRecurrence(value?: z.infer<typeof recurrenceRowSchema>): string { if (!value) return "One-off"; if (value.frequency === "monthly") return "Monthly"; if (value.frequency === "weekly" && value.interval_count === 2) return "Fortnightly"; if (value.frequency === "weekly" && value.interval_count === 4) return "Four-weekly"; return "Weekly"; }
+function mapRecurrence(rule?: z.infer<typeof recurrenceRowSchema>): string {
+  if (!rule) return "One-off";
+  const count = rule.interval_count;
+  switch (rule.frequency) {
+    case "weekly": return count === 1 ? "Weekly" : count === 2 ? "Fortnightly" : count === 4 ? "Four-weekly" : `Every ${count} weeks`;
+    case "monthly": return count === 1 ? "Monthly" : `Every ${count} months`;
+    case "daily": return count === 1 ? "Daily" : `Every ${count} days`;
+    case "yearly": return count === 1 ? "Yearly" : `Every ${count} years`;
+    case "custom": return "Custom recurrence";
+  }
+}
 function mapLineItems(items: Array<{ label?: string | null; description: string; quantity: number; unit_label?: string | null; unit_price: number }>) {
   return items.map((item) => ({
     label: item.label || undefined,
@@ -170,7 +180,7 @@ function mapQuote(row: z.infer<typeof quoteRowSchema>, lookups: LookupMaps, item
 function mapJob(row: z.infer<typeof jobRowSchema>, lookups: LookupMaps, recurrence: z.infer<typeof recurrenceRowSchema> | undefined, assignments: z.infer<typeof assignmentRowSchema>[], profiles: Map<string, z.infer<typeof profileRowSchema>>, photos: JobPhoto[]): Job { const schedule = row.scheduled_start ? formatScheduledDate(row.scheduled_start) : { date: "Unscheduled", time: "", dateKey: "" }; const client = lookups.clients.get(row.client_id) || "Client"; const address = row.service_address_id ? lookups.addresses.get(row.service_address_id) : undefined; const orderedAssignments = [...assignments].sort((a, b) => Number(b.is_lead) - Number(a.is_lead)); const assignees = orderedAssignments.map((assignment) => {
     const profile = profiles.get(assignment.profile_id);
     return formatMemberDisplayName(profile?.display_name, profile?.email, profile?.role);
-  }); const property = address?.label || address?.line1 || "Service property"; return { id: row.id, updatedAt: row.updated_at, quoteId: row.quote_id, displayName: formatJobDisplayName({ client, address: address?.line1, property, category: row.title, date: schedule.date }), clientId: row.client_id, serviceAddressId: row.service_address_id, jobRequestId: row.job_request_id, client, property, address: address?.line1 || "No service address", category: row.title, scope: row.scope_of_work || "", date: schedule.date, time: schedule.time, dateKey: schedule.dateKey, status: mapJobStatus(row.status), notes: row.internal_instructions || "", recurrence: mapRecurrence(recurrence), assigneeIds: orderedAssignments.map((assignment) => assignment.profile_id), assignees, photos }; }
+  }); const property = address?.label || address?.line1 || "Service property"; return { id: row.id, updatedAt: row.updated_at, quoteId: row.quote_id, displayName: formatJobDisplayName({ client, address: address?.line1, property, category: row.title, date: schedule.date }), clientId: row.client_id, serviceAddressId: row.service_address_id, jobRequestId: row.job_request_id, client, property, address: address?.line1 || "No service address", category: row.title, scope: row.scope_of_work || "", date: schedule.date, time: schedule.time, dateKey: schedule.dateKey, status: mapJobStatus(row.status), notes: row.internal_instructions || "", recurrence: mapRecurrence(recurrence), recurringServiceId: row.recurring_service_id ?? undefined, recurringSlot: row.recurring_slot ?? undefined, plannedDateKey: row.planned_start ? formatScheduledDate(row.planned_start).dateKey : undefined, assigneeIds: orderedAssignments.map((assignment) => assignment.profile_id), assignees, photos }; }
 function mapInvoice(
   row: z.infer<typeof invoiceRowSchema>,
   lookups: LookupMaps,
@@ -297,13 +307,14 @@ export async function listQuotes(context: BusinessContext, recordId?: string): P
   const grouped = groupByParent(items, (item) => item.quote_id);
   return rows.map((row) => mapQuote(row, lookups, grouped.get(row.id) || []));
 }
-export async function listJobs(context: BusinessContext, recordId?: string): Promise<Job[]> {
+export async function listJobs(context: BusinessContext, recordId?: string, serviceId?: string): Promise<Job[]> {
   const supabase = await createClient();
   const jobsQuery = supabase.from("jobs").select(JOB_SELECT).eq("business_id", context.businessId);
   const recurrencesQuery = supabase.from("job_recurrences").select("job_id, frequency, interval_count").eq("business_id", context.businessId);
   const assignmentsQuery = supabase.from("job_assignments").select("job_id, profile_id, is_lead").eq("business_id", context.businessId);
   const attachmentsQuery = supabase.from("job_attachments").select("id, job_id, storage_bucket, storage_path, original_filename, caption, created_at").eq("business_id", context.businessId);
   const notesQuery = supabase.from("job_notes").select("id, job_id, body, created_by, created_at").eq("business_id", context.businessId);
+  if (serviceId) jobsQuery.eq("recurring_service_id", serviceId);
   if (recordId) {
     jobsQuery.eq("id", recordId);
     recurrencesQuery.eq("job_id", recordId);
@@ -461,8 +472,21 @@ export async function scheduleJob(context: BusinessContext, input: ScheduleJobIn
 export async function updateJob(
   context: BusinessContext,
   input: JobUpdateInput,
-): Promise<{ job: Job; nextJob?: Job }> {
+): Promise<{ job: Job; nextJob?: Job; relatedJobs?: Job[] }> {
   const supabase = await createClient();
+  if (input.scheduleScope === "future") {
+    const { data, error } = await supabase.rpc("move_future_recurring_visits", {
+      target_business_id: context.businessId,
+      target_job_id: input.id,
+      new_start: input.scheduledStart ?? null,
+      expected_updated_at: input.updatedAt ?? null,
+    });
+    if (error) throw new Error(error.message);
+    const relatedJobs = await listJobs(context, undefined, z.uuid().parse(data));
+    const job = relatedJobs.find((entry) => entry.id === input.id);
+    if (!job) throw new Error("Job not found after rescheduling.");
+    return { job, relatedJobs };
+  }
   const recurrence = input.recurrence === "One-off" ? null : recurrenceToDb(input.recurrence);
   const dbStatus = input.status === "in-progress" ? "in_progress" : input.status === "on-hold" ? "paused" : input.status;
   const { data, error } = await supabase.rpc("update_work_job", {
@@ -475,6 +499,7 @@ export async function updateJob(
     change_schedule: input.scheduledStart !== undefined,
     new_start: input.scheduledStart ?? null,
     expected_updated_at: input.updatedAt ?? null,
+    change_recurrence: input.changeRecurrence ?? false,
   });
   if (error) throw new Error(error.message);
   const nextId = z.uuid().nullable().parse(data);
@@ -482,7 +507,17 @@ export async function updateJob(
     getJob(context, input.id),
     nextId ? getJob(context, nextId) : undefined,
   ]);
-  return { job, nextJob };
+  const relatedJobs = job.recurringServiceId
+    ? await listJobs(context, undefined, job.recurringServiceId)
+    : undefined;
+  return { job, nextJob, relatedJobs };
+}
+
+export async function refreshRecurringVisits(context: BusinessContext): Promise<Job[]> {
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("refresh_recurring_visits");
+  if (error) throw new Error(error.message);
+  return listJobs(context);
 }
 
 export async function deleteJob(context: BusinessContext, id: string): Promise<string> {

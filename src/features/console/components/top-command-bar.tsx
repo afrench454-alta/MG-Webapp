@@ -371,7 +371,7 @@ export function TopCommandBar({
         <button
           type="button"
           className={`top-command-bar__bell ${alertsOpen ? "is-active" : ""}`}
-          aria-label="Operational alerts"
+          aria-label={alertCount > 0 ? `Operational alerts, ${alertCount} urgent` : "Operational alerts"}
           aria-expanded={alertsOpen}
           aria-controls="operational-alerts-drawer"
           onClick={onToggleAlerts}

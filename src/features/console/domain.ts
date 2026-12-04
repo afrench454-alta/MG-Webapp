@@ -165,6 +165,8 @@ export type BusinessProfile = {
   paymentTo: string;
   bsb: string;
   accountNumber: string;
+  invoiceGstRegistered?: boolean;
+  invoiceTaxRate?: number;
 };
 
 export const businessProfile: BusinessProfile = {
@@ -176,6 +178,8 @@ export const businessProfile: BusinessProfile = {
   paymentTo: "",
   bsb: "",
   accountNumber: "",
+  invoiceGstRegistered: false,
+  invoiceTaxRate: 0,
 };
 
 export const quoteTerms = "This quotation is an estimate only. Any unforeseen costs, additional materials, or extra labour required may result in additional charges. The client will be notified before any changes or additional work is carried out.";
@@ -201,6 +205,10 @@ export type Job = {
   status: JobStatus;
   notes: string;
   recurrence: string;
+  recurringServiceId?: string;
+  recurringSlot?: number;
+  plannedDateKey?: string;
+  demoSeriesAnchor?: { dateKey: string; slot: number };
   assigneeIds: string[];
   assignees: string[];
   photos: JobPhoto[];

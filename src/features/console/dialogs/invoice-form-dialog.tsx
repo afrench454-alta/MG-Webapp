@@ -8,7 +8,7 @@ import { buildClientRateChips, rankedClients } from "../data/form-options";
 import { formatWorkLabel } from "../data/work-identity";
 import type { InlineClientInput } from "../data/inline-client";
 import { invoiceDraftSchema, type InvoiceDraftInput } from "../data/invoice-contract";
-import { brisbaneToday, invoiceLineTotal } from "../data/invoice-lifecycle";
+import { brisbaneToday, invoiceLineTotal, invoiceTax } from "../data/invoice-lifecycle";
 import { draftInvoiceFromJob, draftInvoiceFromRequest, invoiceConflict, jobForQuote } from "../data/quote-invoice";
 import { EntityPicker } from "../components/entity-picker";
 import { InlineClientFields } from "../components/inline-client-fields";
@@ -50,7 +50,7 @@ function newLine(): LineItem {
 
 export function InvoiceFormDialog({
   clients, jobs, requests = [], quotes = [], invoices = [], prefill, sourceQuote, onClose, onSave, onViewExisting,
-  pending = false, error = "",
+  pending = false, error = "", taxRate = 0, gstRegistered = false,
 }: {
   clients: Client[];
   jobs: Job[];
@@ -64,17 +64,20 @@ export function InvoiceFormDialog({
   onViewExisting?: (invoice: Invoice) => void;
   pending?: boolean;
   error?: string;
+  taxRate?: number;
+  gstRegistered?: boolean;
 }) {
   const [draft, setDraft] = useState<InvoiceDraft>(() => {
     const issueDate = prefill?.issueDate ?? brisbaneToday();
     return {
-      clientId: "", propertyId: "", notes: "", scope: "", terms: invoiceTerms,
+      clientId: "", propertyId: "", notes: "", scope: "", terms: gstRegistered ? "" : invoiceTerms,
       ...prefill, issueDate, dueDate: prefill?.dueDate ?? addDays(issueDate, 7),
       items: prefill?.items?.length ? prefill.items.map((item) => ({ ...item })) : [newLine()],
     };
   });
   const [localError, setLocalError] = useState("");
   const previousSubmission = useRef<{ payload: string; key: string } | undefined>(undefined);
+  const tax = invoiceTax(draft.items, taxRate);
   const selectedClient = clients.find((client) => client.id === draft.clientId);
   const currentInvoice = invoices.find((record) => record.id === draft.id);
   const selectedQuote = sourceQuote ?? quotes.find((quote) => quote.id === draft.quoteId);
@@ -205,7 +208,7 @@ export function InvoiceFormDialog({
         <details open={draft.propertyId || draft.extraPropertyIds?.length ? true : undefined}>
           <summary>Service sites</summary>
           <Field label="Primary service site">
-            <select value={draft.propertyId} onChange={(event) => setField("propertyId", event.target.value)} disabled={pending}>
+            <select value={draft.propertyId} onChange={(event) => setField("propertyId", event.target.value)} disabled={pending || sourceLocked}>
               <option value="">No service site</option>
               {selectedClient.properties.filter((site) => site.id).map((site) => <option value={site.id} key={site.id}>{site.address}</option>)}
             </select>
@@ -226,9 +229,11 @@ export function InvoiceFormDialog({
       <LineItemEditor items={draft.items} setItems={(update) => setDraft((current) => ({
         ...current, items: typeof update === "function" ? update(current.items) : update,
       }))} rateChips={rateChips} invoice disabled={pending} />
-      <div className="totals-block"><div className="totals-block__total">
+      <div className="totals-block">
+        {gstRegistered ? <p>GST {money(tax)}</p> : null}
+        <div className="totals-block__total">
         <span>Invoice total</span>
-        <strong>{money(draft.items.reduce((sum, item) => sum + Math.round(invoiceLineTotal(item) * 100), 0) / 100)}</strong>
+        <strong>{money(draft.items.reduce((sum, item) => sum + Math.round(invoiceLineTotal(item) * 100), 0) / 100 + tax)}</strong>
       </div></div>
       <div className="form-grid form-grid--three">
         <Field label="Issue date" required>

@@ -68,7 +68,7 @@ import type {
 import type { SendQuestionnaireAction } from "./data/questionnaire-contract";
 import type { EstimateJobAction } from "./data/estimator-contract";
 import type { AskJosephAction } from "./data/joseph-contract";
-import { asJobRecurrence, buildNextDemoJob, clearJobSchedule, describeJobUpdate, scheduledStartPayload, formatBrisbaneSchedule } from "./data/job-recurrence";
+import { asJobRecurrence, materializeDemoVisits, moveDemoFutureVisits, isRepeatingRecurrence, clearJobSchedule, describeJobUpdate, scheduledStartPayload, formatBrisbaneSchedule } from "./data/job-recurrence";
 import { parseClientImportText, planClientImport } from "./data/client-import";
 import type {
   InviteTeamAction,
@@ -123,6 +123,7 @@ import {
 import {
   applyInvoicePaymentEntry,
   finalizeInvoiceRecord,
+  invoiceTax,
   markInvoiceSent,
   voidInvoice,
 } from "./data/invoice-lifecycle";
@@ -196,6 +197,7 @@ export type ConsoleAppProps = {
   onDeleteQuote?: DeleteQuoteAction;
   onScheduleJob?: ScheduleJobAction;
   onUpdateJob?: UpdateJobAction;
+  onRefreshVisits?: () => Promise<{ ok: true; jobs: Job[] } | { ok: false; message: string }>;
   onAddJobNote?: AddJobNoteAction;
   onUpdateJobAssignments?: UpdateJobAssignmentsAction;
   onUploadJobPhoto?: UploadJobPhotoAction;
@@ -249,6 +251,7 @@ export function ConsoleApp({
   onDeleteQuote,
   onScheduleJob,
   onUpdateJob,
+  onRefreshVisits,
   onAddJobNote,
   onUpdateJobAssignments,
   onUploadJobPhoto,
@@ -329,17 +332,43 @@ export function ConsoleApp({
   const currentRoute =
     active && (canOperateOffice || !officeRoutes.includes(active))
       ? active
-      : phoneLayout ? "today" : "dashboard";
-  const demoKey = sessionDemo ? `mow-glow-demo-v1:${sessionDemo}:${brisbaneDateKey()}` : "";
+      : phoneLayout ? "jobs" : "dashboard";
+  const demoDate = sessionDemo ? brisbaneDateKey() : "";
+  const demoKey = sessionDemo ? `mow-glow-demo-v3:${sessionDemo}:${demoDate}` : "";
+  const demoJobsKey = sessionDemo ? `mow-glow-demo-v3:visits:${demoDate}` : "";
   const guardedDraft = Boolean(dialog && ["client", "request", "quote-form", "invoice-form", "invoice-payment", "schedule"].includes(dialog.type));
+
+  const visitsRefreshed = useRef(false);
+  const refreshVisits = useEffectEvent(async () => {
+    try {
+      const result = await onRefreshVisits?.();
+      if (!result) return;
+      if (!result.ok) {
+        setOperationMutationError(result.message);
+        visitsRefreshed.current = false;
+        return;
+      }
+      setJobs((current) => [...current, ...result.jobs.filter((job) => !current.some((entry) => entry.id === job.id))]);
+    } catch {
+      setOperationMutationError("Future visits could not be refreshed. Reload to try again.");
+      visitsRefreshed.current = false;
+    }
+  });
+
+  useEffect(() => {
+    if (dataMode !== "live" || visitsRefreshed.current || !["jobs", "today", "schedule"].includes(currentRoute)) return;
+    visitsRefreshed.current = true;
+    void refreshVisits();
+  }, [currentRoute, dataMode]);
 
   const restoreDemo = useEffectEvent(() => {
     try {
+      const visits = window.sessionStorage.getItem(demoJobsKey);
+      if (visits) setJobs(JSON.parse(visits) as Job[]);
       const stored = window.sessionStorage.getItem(demoKey);
       if (stored) {
-        const value = JSON.parse(stored) as { clients: Client[]; jobs: Job[]; requests: JobRequest[]; quotes: Quote[]; invoices: Invoice[] };
+        const value = JSON.parse(stored) as { clients: Client[]; requests: JobRequest[]; quotes: Quote[]; invoices: Invoice[] };
         setClients(value.clients);
-        setJobs(value.jobs);
         setJobRequests(value.requests);
         setQuotes(value.quotes);
         setInvoiceRecords(value.invoices);
@@ -358,12 +387,13 @@ export function ConsoleApp({
     if (!demoKey || !demoLoaded) return;
     try {
       window.sessionStorage.setItem(demoKey, JSON.stringify({
-        clients, requests: jobRequests, jobs, quotes, invoices: invoiceRecords,
+        clients, requests: jobRequests, quotes, invoices: invoiceRecords,
       }));
+      window.sessionStorage.setItem(demoJobsKey, JSON.stringify(jobs));
     } catch {
       // Keep the current demo visit usable without browser storage.
     }
-  }, [clients, demoKey, demoLoaded, invoiceRecords, jobRequests, jobs, quotes]);
+  }, [clients, demoJobsKey, demoKey, demoLoaded, invoiceRecords, jobRequests, jobs, quotes]);
 
   useEffect(() => {
     draftDirty.current = false;
@@ -854,68 +884,51 @@ export function ConsoleApp({
     showToast("Invoice deleted.");
   };
 
-  const updateJob = async (updated: Job) => {
+  const updateJob = async (updated: Job, scheduleScope: "visit" | "future" = "visit") => {
     const previous = jobs.find((job) => job.id === updated.id);
-    if (dataMode === "live") {
-      if (!onUpdateJob) {
-        setOperationMutationError("Live job updates are not available.");
-        return;
-      }
-      setOperationMutationPending(true);
-      let result;
-      try {
-        result = await onUpdateJob({
-        id: updated.id,
-        updatedAt: previous?.updatedAt,
-        status: updated.status,
-        notes: updated.notes,
-        recurrence: asJobRecurrence(updated.recurrence),
-        scheduledStart: previous?.dateKey !== updated.dateKey ? scheduledStartPayload(updated) : undefined,
-      });
-      } catch {
-        setOperationMutationError("A network error occurred. Please try again.");
-        setOperationMutationPending(false);
-        return;
-      }
-      setOperationMutationPending(false);
-      if (!result.ok) {
-        setOperationMutationError(result.message);
-        return;
-      }
-      updated = result.job;
-      setJobs((current) => {
-        const replaced = current.map((job) => (job.id === updated.id ? updated : job));
-        if (result.nextJob && !replaced.some((job) => job.id === result.nextJob?.id)) {
-          return [...replaced, result.nextJob];
+    setOperationMutationError("");
+    let nextJob: Job | undefined;
+    try {
+      if (dataMode === "live") {
+        if (!onUpdateJob) throw new Error("Live job updates are not available.");
+        setOperationMutationPending(true);
+        const result = await onUpdateJob({
+          id: updated.id,
+          updatedAt: previous?.updatedAt,
+          status: updated.status,
+          notes: updated.notes,
+          recurrence: asJobRecurrence(updated.recurrence),
+          scheduledStart: scheduleScope === "future" || previous?.dateKey !== updated.dateKey ? scheduledStartPayload(updated) : undefined,
+          scheduleScope,
+          changeRecurrence: previous?.recurrence !== updated.recurrence,
+        });
+        if (!result.ok) throw new Error(result.message);
+        updated = result.job;
+        nextJob = result.nextJob;
+        const saved = new Map((result.relatedJobs ?? [updated, ...(nextJob ? [nextJob] : [])]).map((job) => [job.id, job]));
+        setJobs((current) => [...current.map((job) => saved.get(job.id) ?? job),
+          ...Array.from(saved.values()).filter((job) => !current.some((entry) => entry.id === job.id))]);
+      } else {
+        const replaced = jobs.map((job) => job.id === updated.id ? updated : job);
+        const related = scheduleScope === "future" ? moveDemoFutureVisits(replaced, updated, updated.dateKey)
+          : isRepeatingRecurrence(updated.recurrence) ? materializeDemoVisits(replaced, updated) : replaced;
+        updated = related.find((job) => job.id === updated.id) ?? updated;
+        if (updated.recurringServiceId && updated.status === "completed") {
+          nextJob = related.filter((job) => job.recurringServiceId === updated.recurringServiceId
+            && job.status === "scheduled" && (job.recurringSlot ?? 0) > (updated.recurringSlot ?? 0))
+            .sort((left, right) => (left.recurringSlot ?? 0) - (right.recurringSlot ?? 0))[0];
         }
-        return replaced;
-      });
-      setDialog((current) => current?.type === "job" && current.job.id === updated.id ? { type: "job", job: updated } : current);
-      showToast(
-        result.nextJob
-          ? `Job completed. Next ${updated.recurrence.toLowerCase()} visit booked for ${result.nextJob.date}.`
-          : describeJobUpdate(previous, updated),
-      );
-      return;
-    }
-    const becameComplete =
-      updated.status === "completed" && previous?.status !== "completed";
-    const nextJob = becameComplete
-      ? buildNextDemoJob(updated, randomId())
-      : null;
-    setJobs((current) => {
-      const replaced = current.map((job) => (job.id === updated.id ? updated : job));
-      if (nextJob && !replaced.some((job) => job.id === nextJob.id)) {
-        return [...replaced, nextJob];
+        setJobs(related);
       }
-      return replaced;
-    });
-    setDialog((current) => current?.type === "job" && current.job.id === updated.id ? { type: "job", job: updated } : current);
-    showToast(
-      nextJob
-        ? `Job completed. Next ${updated.recurrence.toLowerCase()} visit booked for ${nextJob.date}.`
-        : describeJobUpdate(previous, updated),
-    );
+      setDialog((current) => current?.type === "job" && current.job.id === updated.id ? { type: "job", job: updated } : current);
+      showToast(scheduleScope === "future" ? "Future visits rescheduled."
+        : nextJob ? `Job completed. Next visit booked for ${nextJob.date}.`
+          : describeJobUpdate(previous, updated));
+    } catch (error) {
+      setOperationMutationError(error instanceof Error ? error.message : "The job could not be saved. Try again.");
+    } finally {
+      setOperationMutationPending(false);
+    }
   };
 
   const assignJob = async (job: Job, profileIds: string[]) => {
@@ -1113,18 +1126,26 @@ export function ConsoleApp({
     jobId: job.id, requestId: job.jobRequestId ?? undefined, quoteId: job.quoteId ?? undefined,
   }, invoiceRecords);
   const invoiceJob = (job: Job) => {
-    if (!canOperateOffice || job.status !== "completed") return;
+    if (!canOperateOffice) return;
     const existing = findInvoiceForJob(job);
     if (existing) viewInvoice(existing);
-    else setDialog({ type: "invoice-form", job });
+    else if (job.status === "completed") setDialog({ type: "invoice-form", job });
   };
 
   const requestInvoiceAction = (request: JobRequest) => {
-    if (request.status === "Rejected") return;
     const existing = invoiceRecords.find((record) =>
       record.documentStatus !== "Void" && !record.jobId && record.requestId === request.id);
-    if (existing) return { label: "View invoice", run: () => viewInvoice(existing) };
+    if (existing) return { label: "Open invoice", run: () => viewInvoice(existing) };
     const visits = jobs.filter((job) => job.jobRequestId === request.id && job.status !== "cancelled");
+    if (visits.length === 1 && visits[0].status === "completed") {
+      const visit = visits[0];
+      const billed = findInvoiceForJob(visit);
+      if (billed) return { label: "Open invoice", run: () => viewInvoice(billed) };
+      if (request.status !== "Closed" && request.status !== "Rejected") {
+        return { label: "Create invoice", run: () => invoiceJob(visit) };
+      }
+    }
+    if (request.status === "Closed" || request.status === "Rejected") return;
     if (visits.length) return {
       label: "View visits", run: () => setDialog({ type: "request-visits", request }),
     };
@@ -1324,6 +1345,7 @@ export function ConsoleApp({
           issued: date, issueDate: date, due: draft.dueDate ?? "", dueDate: draft.dueDate || null,
           serviceDate: draft.serviceDate, draftVersion: (prior?.draftVersion ?? (prior ? 1 : 0)) + 1,
           documentStatus: "Draft", paymentStatus: "Unpaid",
+          taxTotal: invoiceTax(draft.items, businessDetailsState.invoiceTaxRate ?? 0),
           notes: draft.notes, internalNotes: draft.internalNotes, terms: draft.terms,
           paymentInstructions: draft.paymentInstructions, billingName: draft.billingName, billingAddress: draft.billingAddress,
           recipientName: draft.recipientName, recipientEmail: draft.recipientEmail, reference: draft.reference,
@@ -1342,7 +1364,10 @@ export function ConsoleApp({
       }
       setInvoiceRecords((current) => [saved, ...current.filter((record) => record.id !== saved.id)]);
       setActive("invoices");
-      showToast(draft.id ? "Draft invoice updated." : "Invoice saved as draft.");
+      showToast(saved.documentStatus === "Draft"
+        ? draft.id ? "Draft invoice updated." : "Invoice saved as draft."
+        : "Existing invoice opened.");
+      if (saved.documentStatus !== "Draft") viewInvoice(saved);
     } catch (error) {
       setOperationMutationError(error instanceof Error ? error.message : "The invoice could not be saved.");
     } finally {
@@ -1560,7 +1585,11 @@ export function ConsoleApp({
             currentMemberId={actorId}
             onJob={(job) => openRecord("today", job.id, { type: "job", job })}
             onMove={moveJob}
+            pending={operationMutationPending}
+            error={operationMutationError}
+            hasInvoice={canOperateOffice ? (job) => Boolean(findInvoiceForJob(job)) : undefined}
             onDraftInvoiceForJob={canOperateOffice ? invoiceJob : undefined}
+            onViewInvoiceForJob={canOperateOffice ? invoiceJob : undefined}
             onSchedule={canOperateOffice ? () => setDialog({ type: "schedule" }) : undefined}
             onAllJobs={() => setActive("jobs")}
           />
@@ -1717,12 +1746,13 @@ export function ConsoleApp({
             preferMine={isTechnician}
             canManage={canOperateOffice}
             phone={phoneLayout}
-            invoices={canOperateOffice ? invoiceRecords : []}
             onJob={(job) => openRecord("jobs", job.id, { type: "job", job })}
             onMove={moveJob}
+            pending={operationMutationPending}
+            error={operationMutationError}
+            hasInvoice={canOperateOffice ? (job) => Boolean(findInvoiceForJob(job)) : undefined}
             onDraftInvoiceForJob={canOperateOffice ? invoiceJob : undefined}
             onViewInvoiceForJob={canOperateOffice ? invoiceJob : undefined}
-            onDelete={(job) => setDialog({ type: "delete-job", job })}
           />
         );
       case "joseph":
@@ -1763,7 +1793,7 @@ export function ConsoleApp({
                 return result;
               }
               const profile = { ...businessDetailsState, ...input };
-              setBusinessDetailsState(profile);
+              setBusinessDetailsState({ ...profile, invoiceTaxRate: profile.invoiceGstRegistered ? 10 : 0 });
               showToast("Business details saved.");
               return { ok: true, profile };
             }}
@@ -2256,10 +2286,12 @@ export function ConsoleApp({
                 : dialog.quote
                   ? draftInvoiceFromQuote(dialog.quote, clients, jobs, quotes)
                   : dialog.job
-                    ? draftInvoiceFromJob(dialog.job)
+                    ? draftInvoiceFromJob(dialog.job, quotes)
                     : dialog.request ? draftInvoiceFromRequest(dialog.request) : undefined
             }
             sourceQuote={dialog.quote}
+            taxRate={businessDetailsState.invoiceTaxRate}
+            gstRegistered={businessDetailsState.invoiceGstRegistered}
             onViewExisting={viewInvoice}
             onClose={closeDialog}
             onSave={persistInvoice}
@@ -2323,14 +2355,15 @@ export function ConsoleApp({
             canDelete={canOperateOffice}
             canWork={canOperateOffice || Boolean(actorId && dialog.job.assigneeIds.includes(actorId))}
             onClose={closeDialog}
+            onSeriesVisit={(job) => openRecord(currentRoute, job.id, { type: "job", job })}
             onUpdate={updateJob}
             onAssign={(profileIds) => void assignJob(dialog.job, profileIds)}
             onUploadPhoto={(file) => void uploadPhoto(dialog.job, file)}
             onDeletePhoto={(photo) => void removePhoto(dialog.job, photo)}
             onDelete={(job) => setDialog({ type: "delete-job", job })}
             onAddNote={(noteId, body) => addJobNote(dialog.job, noteId, body)}
-            invoiceAction={canOperateOffice && dialog.job.status === "completed" ? {
-              label: findInvoiceForJob(dialog.job) ? "View invoice" : "Create invoice",
+            invoiceAction={canOperateOffice && (dialog.job.status === "completed" || findInvoiceForJob(dialog.job)) ? {
+              label: findInvoiceForJob(dialog.job) ? "Open invoice" : "Create invoice",
               run: () => invoiceJob(dialog.job),
             } : undefined}
             quoteAction={quoteJobAction(dialog.job)}

@@ -190,20 +190,18 @@ begin
     raise exception 'Next Stop approval did not preserve the linked accepted quote and its exact line';
   end if;
 
-  -- The shared invoice writer rejects the existing active link. The Joseph
-  -- completion and the single-use claim must both roll back.
+  -- Approval can record completion while the shared writer reuses the existing
+  -- invoice. The newly proposed amount must never alter the saved draft.
   token := (public.prepare_joseph_action(tenant, 'complete_job_and_draft_invoice', jsonb_build_object(
     'jobId', rolled_back, 'rate', 42
   )) ->> 'token')::uuid;
-  begin
-    perform public.approve_joseph_action(tenant, token);
-    raise exception using errcode = 'XX000', message = 'Joseph duplicated an already invoiced visit';
-  exception when raise_exception then
-    if sqlerrm not like '%invoice already exists%' then raise; end if;
-  end;
-  if not exists (select 1 from public.jobs where id = rolled_back and status = 'scheduled')
-    or not exists (select 1 from joseph_private.proposals p where p.token = joseph_test.token) then
-    raise exception 'The failed invoice did not roll back the job and proposal claim';
+  perform public.approve_joseph_action(tenant, token);
+  if not exists (select 1 from public.jobs where id = rolled_back and status = 'completed')
+    or exists (select 1 from joseph_private.proposals p where p.token = joseph_test.token)
+    or (select count(*) from public.invoices i where i.job_id = rolled_back) <> 1
+    or exists (select 1 from public.invoices i join public.invoice_line_items l on l.invoice_id = i.id
+      where i.job_id = rolled_back and l.unit_price = 42) then
+    raise exception 'Approval did not reuse the saved invoice without changing its lines';
   end if;
 
   perform set_config('request.jwt.claim.sub', technician::text, true);

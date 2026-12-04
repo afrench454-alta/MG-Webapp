@@ -100,7 +100,7 @@ export function DocumentViewDialog({
   const correctable = !isQuote && availableInvoiceReceipts(record).length > 0;
   const paymentAccount = snapshot?.issuer ?? profile;
   const serviceAddresses = isQuote ? [] : snapshot?.serviceAddresses ?? record.serviceAddresses ?? [record.address].filter(Boolean);
-  const documentLabel = isQuote ? "Quote" : "Invoice";
+  const documentLabel = isQuote ? "Quote" : billing?.tax ? "Tax invoice" : "Invoice";
   const scope = isQuote ? [record.scope] : record.scope ?? [];
   const targetRows = isQuote ? 7 : 0;
   const blankRows = Math.max(0, targetRows - record.items.length);
@@ -290,7 +290,7 @@ export function DocumentViewDialog({
             {quoteAmounts ? <>
               <div><dt>DISCOUNT</dt><dd><AccountingAmount value={quoteAmounts.discount} dashForZero /></dd></div>
               <div><dt>TAX RATE</dt><dd>{(quoteAmounts.taxRate * 100).toFixed(2)}%</dd></div>
-            </> : billing?.tax ? <div><dt>Tax</dt><dd><AccountingAmount value={billing.tax} /></dd></div> : null}
+            </> : billing?.tax ? <div><dt>GST</dt><dd><AccountingAmount value={billing.tax} /></dd></div> : null}
             <div className="document-totals__grand">
               <dt>{documentLabel} Total</dt>
               <dd>
@@ -303,7 +303,7 @@ export function DocumentViewDialog({
         <footer className="document-note">
           <h4>{isQuote ? "Notes & Terms" : "Payment terms"}</h4>
           {!isQuote && record.notes ? <p className="document-multiline">{record.notes}</p> : null}
-          <p className="document-multiline">{isQuote ? record.terms ?? quoteTerms : record.terms ?? invoiceTerms}</p>
+          <p className="document-multiline">{isQuote ? record.terms ?? quoteTerms : record.terms ?? (billing?.tax ? "" : invoiceTerms)}</p>
         </footer>
       </article>
 

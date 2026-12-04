@@ -31,6 +31,7 @@ export function JobDetailsDialog({
   canDelete = true,
   canWork = true,
   onClose,
+  onSeriesVisit,
   onUpdate,
   onAssign,
   onUploadPhoto,
@@ -49,7 +50,8 @@ export function JobDetailsDialog({
   canDelete?: boolean;
   canWork?: boolean;
   onClose: () => void;
-  onUpdate: (job: Job) => void;
+  onSeriesVisit: (job: Job) => void;
+  onUpdate: (job: Job, scope?: "visit" | "future") => void;
   onAssign: (profileIds: string[]) => void;
   onUploadPhoto: (file: File) => void;
   onDeletePhoto: (photo: JobPhoto) => void;
@@ -66,9 +68,13 @@ export function JobDetailsDialog({
   const active = job.status !== "completed" && job.status !== "cancelled";
   const canStart = canWork && active && job.status !== "in-progress";
   const canHold = canWork && active && (canAssign || job.status === "in-progress") && job.status !== "on-hold";
-  const canComplete = canWork && active && (canAssign || ["in-progress", "on-hold"].includes(job.status));
+  const canComplete = canWork && active && (canAssign || ["scheduled", "in-progress", "on-hold"].includes(job.status));
 
   const canReschedule = canAssign && active;
+  const series = job.recurringServiceId ? jobs.filter((entry) => entry.recurringServiceId === job.recurringServiceId)
+    .sort((left, right) => (left.recurringSlot ?? 0) - (right.recurringSlot ?? 0)) : [];
+  const nextVisits = series.filter((entry) => entry.id !== job.id && entry.status !== "completed" && entry.status !== "cancelled");
+  const visitHistory = series.filter((entry) => entry.status === "completed" || entry.status === "cancelled").reverse();
 
   const updateStatus = (status: JobStatus) =>
     onUpdate(
@@ -76,16 +82,6 @@ export function JobDetailsDialog({
         ? clearJobSchedule({ ...job, status: "unscheduled" })
         : { ...job, status },
     );
-
-  const persistSchedule = (dateKey: string) => {
-    if (!dateKey) {
-      onUpdate(clearJobSchedule(job));
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateKey)) return;
-    if (dateKey === job.dateKey && job.status !== "unscheduled") return;
-    onUpdate(applyJobSchedule(job, dateKey));
-  };
 
   const toggleAssignee = (profileId: string) => {
     const next = assigneeIds.includes(profileId)
@@ -147,36 +143,36 @@ export function JobDetailsDialog({
       </div>
       {canReschedule ? (
         <div className="job-schedule">
-          <div className="job-schedule__controls">
-            <Field
-              label="Date & time"
-              hint="Move the visit to another day without deleting the job."
-            >
-              <input
-                type="datetime-local"
-                value={job.dateKey}
-                onChange={(event) => persistSchedule(event.target.value)}
-                disabled={pending}
-              />
+          <form key={job.id + job.dateKey} className="job-schedule__controls" onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            const dateKey = String(fields.get("visitStart") ?? "");
+            const scope = fields.get("scheduleScope") === "future" ? "future" : "visit";
+            if (dateKey) onUpdate(applyJobSchedule(job, dateKey), scope);
+          }}>
+            <Field label="Date & time" hint="Australia/Brisbane">
+              <input name="visitStart" type="datetime-local" defaultValue={job.dateKey} required disabled={pending} />
             </Field>
+            {job.recurringServiceId ? (
+              <fieldset className="job-schedule-scope">
+                <legend>Apply schedule change to</legend>
+                <label className="checkbox-row"><input type="radio" name="scheduleScope" value="visit" defaultChecked disabled={pending} /> This visit</label>
+                <label className="checkbox-row"><input type="radio" name="scheduleScope" value="future" disabled={pending} /> Future visits</label>
+              </fieldset>
+            ) : null}
+            <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save schedule"}</Button>
             {job.dateKey ? (
-              <Button
-                variant="secondary"
-                type="button"
-                icon={CalendarOff}
-                onClick={() => onUpdate(clearJobSchedule(job))}
-                disabled={pending}
-              >
+              <Button variant="secondary" type="button" icon={CalendarOff} onClick={() => onUpdate(clearJobSchedule(job))} disabled={pending}>
                 Clear from calendar
               </Button>
             ) : null}
-          </div>
+          </form>
         </div>
       ) : null}
       <div className="status-actions">
         {canStart ? <Button icon={PlayCircle} disabled={pending} onClick={() => updateStatus("in-progress")}>Start</Button> : null}
         {canHold ? <Button variant="secondary" icon={PauseCircle} disabled={pending} onClick={() => updateStatus("on-hold")}>Hold</Button> : null}
-        {canComplete ? <Button variant="success" icon={CheckCircle2} disabled={pending} onClick={() => updateStatus("completed")}>Complete</Button> : null}
+        {canComplete ? <Button variant="success" icon={CheckCircle2} disabled={pending} onClick={() => updateStatus("completed")}>Complete job</Button> : null}
         {canAssign && active ? (
           <Button variant="secondary" disabled={pending} onClick={() => {
             if (window.confirm("Cancel this job? Its history will be kept.")) updateStatus("cancelled");
@@ -257,7 +253,29 @@ export function JobDetailsDialog({
             : "This job is unassigned."}
         </p>
       )}
-      {canAssign && active ? (
+      {series.length ? (
+        <details className="recurrence-row">
+          <summary>Recurring service · {job.recurrence}</summary>
+          <div className="field-job-list">
+            <strong>Upcoming appointments</strong>
+            {nextVisits.length ? nextVisits.map((entry) => (
+              <button key={entry.id} type="button" className="button button--secondary" onClick={() => onSeriesVisit(entry)}>
+                {entry.date || "Unscheduled"} {entry.time}
+              </button>
+            )) : <p>No other appointments scheduled.</p>}
+            <strong>Visit history</strong>
+            {visitHistory.length ? visitHistory.map((entry) => (
+              <button key={entry.id} type="button" className="button button--secondary" onClick={() => onSeriesVisit(entry)}>
+                {entry.date} · {entry.status === "completed" ? "Completed" : "Cancelled"}
+              </button>
+            )) : <p>No completed or cancelled visits.</p>}
+          </div>
+        </details>
+      ) : null}
+      {active && !job.recurringServiceId && job.recurrence !== "One-off" ? (
+        <p className="muted-copy">{job.recurrence} · Legacy schedule. Future visit editing requires a verified series.</p>
+      ) : null}
+      {canAssign && active && job.recurrence === "One-off" ? (
       <div className="recurrence-row">
         <RotateCcw aria-hidden="true" size={18} />
         <Field label="Recurring">
@@ -275,7 +293,7 @@ export function JobDetailsDialog({
             <option>Monthly</option>
           </select>
         </Field>
-        <p>Next job is created when this one is completed.</p>
+        <p>Recurring visits are booked ahead once the job has a date.</p>
       </div>
       ) : null}
       <div className="photo-section">
@@ -335,7 +353,7 @@ export function JobDetailsDialog({
         </p>
       ) : null}
       <div className="dialog-actions dialog-actions--split">
-        {canDelete && job.status === "scheduled" && !job.notes.trim() && !job.photos.length && !job.fieldNotes?.length ? (
+        {canDelete && !job.recurringServiceId && job.status === "scheduled" && !job.notes.trim() && !job.photos.length && !job.fieldNotes?.length ? (
           <Button
             variant="danger"
             icon={Trash2}

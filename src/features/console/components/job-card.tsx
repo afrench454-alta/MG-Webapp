@@ -1,38 +1,52 @@
 "use client";
 
-import { CalendarDays, CheckCircle2, GripVertical, MapPin, Play, ReceiptText, Trash2 } from "lucide-react";
+import { useId, useState } from "react";
+import { CalendarDays, CheckCircle2, GripVertical, MapPin, MoreHorizontal, Play, ReceiptText } from "lucide-react";
 import { statusColumns, type Job, type JobStatus } from "../domain";
 import { stripJobOpsSentinel } from "../data/joseph-next-stop";
 import { displayServiceCategory, displayServiceDetail } from "../data/service-catalog";
-import { formatSiteTitle, formatWhen } from "../data/work-identity";
-import { Badge, IconButton } from "./ui-elements";
+import { formatWhen } from "../data/work-identity";
+import { Badge } from "./ui-elements";
 
 export type JobCardActions = {
   canManage: boolean;
   currentMemberId?: string;
   onJob: (job: Job) => void;
   onMove: (id: string, status: JobStatus) => void;
-  onDelete?: (job: Job) => void;
+  pending?: boolean;
+  hasInvoice?: (job: Job) => boolean;
   onDraftInvoiceForJob?: (job: Job) => void;
   onViewInvoiceForJob?: (job: Job) => void;
 };
 
 export function JobCard({
-  job, canManage, currentMemberId, onJob, onMove, onDelete,
-  onDraftInvoiceForJob, onViewInvoiceForJob, invoiced,
+  job, canManage, currentMemberId, onJob, onMove, pending, hasInvoice,
+  onDraftInvoiceForJob, onViewInvoiceForJob,
   onDragStart, onDragEnd, dragging,
 }: JobCardActions & {
   job: Job;
-  invoiced?: boolean;
   onDragStart?: () => void;
   onDragEnd?: () => void;
   dragging?: boolean;
 }) {
+  const actionId = useId();
+  const [actionsOpen, setActionsOpen] = useState(false);
   const canWork = canManage || Boolean(currentMemberId && job.assigneeIds.includes(currentMemberId));
   const active = job.status !== "completed" && job.status !== "cancelled";
-  const start = canWork && active && job.status !== "in-progress";
-  const complete = canWork && active && (canManage || ["in-progress", "on-hold"].includes(job.status));
-  const invoice = canManage && job.status === "completed";
+  const canComplete = canWork && active && job.status !== "unscheduled";
+  const invoice = hasInvoice?.(job);
+  const canReschedule = canManage && active;
+  const primary = invoice && onViewInvoiceForJob
+    ? { label: "Open invoice", icon: ReceiptText, run: () => onViewInvoiceForJob(job) }
+    : job.status === "completed" && onDraftInvoiceForJob
+      ? { label: "Create invoice", icon: ReceiptText, run: () => onDraftInvoiceForJob(job) }
+      : canComplete
+        ? { label: "Complete job", icon: CheckCircle2, run: () => onMove(job.id, "completed") }
+        : canReschedule
+          ? { label: "Schedule", icon: CalendarDays, run: () => onJob(job) }
+          : canWork && active
+            ? { label: "Start job", icon: Play, run: () => onMove(job.id, "in-progress") }
+            : null;
   const scope = job.scope || stripJobOpsSentinel(job.notes);
   const service = displayServiceDetail(job.category);
 
@@ -57,40 +71,38 @@ export function JobCard({
         <small>{job.assignees.length ? job.assignees.join(", ") : "Unassigned"}</small>
       </button>
 
-      <div className="job-card__field-footer">
-        {job.address ? (
-          <a className="job-card__map-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.address)}`} target="_blank" rel="noopener noreferrer">
-            <MapPin size={14} aria-hidden="true" /> Navigate
-          </a>
-        ) : null}
-        {canManage && active ? (
-          <button type="button" className="button button--secondary job-card__action-btn" onClick={() => onJob(job)}>
-            <CalendarDays size={14} aria-hidden="true" /> {job.dateKey ? "Reschedule" : "Schedule"}
-          </button>
-        ) : null}
-        {start ? (
-          <button type="button" className="button button--primary job-card__action-btn" onClick={() => onMove(job.id, "in-progress")}>
-            <Play size={14} aria-hidden="true" /> Start
-          </button>
-        ) : null}
-        {complete ? (
-          <button type="button" className="button button--primary job-card__action-btn" onClick={() => onMove(job.id, "completed")}>
-            <CheckCircle2 size={14} aria-hidden="true" /> Complete
-          </button>
-        ) : null}
-        {invoice && invoiced && onViewInvoiceForJob ? (
-          <button type="button" className="button button--primary job-card__action-btn" onClick={() => onViewInvoiceForJob(job)}>
-            <ReceiptText size={14} aria-hidden="true" /> View invoice
-          </button>
-        ) : null}
-        {invoice && !invoiced && onDraftInvoiceForJob ? (
-          <button type="button" className="button button--primary job-card__action-btn" onClick={() => onDraftInvoiceForJob(job)}>
-            <ReceiptText size={14} aria-hidden="true" /> Create invoice
-          </button>
-        ) : null}
-      </div>
-      {canManage && job.status === "scheduled" && !job.notes.trim() && !job.photos.length && onDelete ? (
-        <IconButton className="job-card__delete" label={`Delete job for ${formatSiteTitle(job)}`} icon={Trash2} tone="danger" onClick={() => onDelete(job)} />
+      {primary || job.address || canReschedule ? (
+        <div className="job-card__field-footer">
+          {primary ? (
+            <button type="button" className="button button--primary job-card__action-btn" disabled={pending} onClick={primary.run}>
+              <primary.icon size={14} aria-hidden="true" /> {primary.label}
+            </button>
+          ) : null}
+          {job.address || (canReschedule && job.dateKey) ? (
+            <div className="job-card__menu">
+              <button type="button" aria-label={`Actions for ${job.client}`} aria-expanded={actionsOpen}
+                aria-controls={actionId} onClick={() => setActionsOpen((open) => !open)}>
+                <MoreHorizontal size={18} aria-hidden="true" /> Actions
+              </button>
+              <div id={actionId} hidden={!actionsOpen}>
+                {canReschedule && job.dateKey ? (
+                  <button type="button" className="button button--secondary job-card__action-btn" disabled={pending}
+                    onClick={() => onJob(job)}>Reschedule</button>
+                ) : null}
+                {canComplete && ["scheduled", "on-hold"].includes(job.status) ? (
+                  <button type="button" className="button button--secondary job-card__action-btn" disabled={pending}
+                    onClick={() => onMove(job.id, "in-progress")}>Start</button>
+                ) : null}
+                {job.address ? (
+                  <a className="job-card__map-link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.address)}`}
+                    target="_blank" rel="noopener noreferrer">
+                    <MapPin size={14} aria-hidden="true" /> Navigate
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </article>
   );

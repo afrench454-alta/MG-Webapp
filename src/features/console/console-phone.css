@@ -253,10 +253,6 @@ html[data-phone="true"] .dialog {
   max-width: 100%;
 }
 
-.app-main--field .top-command-bar__quick-wrap {
-  display: none;
-}
-
 .inline-client-fields {
   display: grid;
   gap: 12px;
@@ -266,4 +262,56 @@ html[data-phone="true"] .dialog {
 .inline-client-fields__matches {
   display: grid;
   gap: 8px;
+}
+
+.job-period-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.job-period-filters .filter-chip,
+.job-card__menu > button,
+.job-card__menu .button,
+.job-card__menu a {
+  min-height: 44px;
+}
+
+.job-card__menu > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.job-card__menu > div:not([hidden]) {
+  display: grid;
+  gap: 4px;
+}
+
+.job-schedule-scope {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.job-schedule-scope .checkbox-row {
+  min-height: 44px;
+}
+
+.job-detail details.recurrence-row {
+  display: block;
+}
+
+@media (max-width: 600px) {
+  .job-schedule__controls {
+    display: grid;
+    min-width: 0;
+  }
 }

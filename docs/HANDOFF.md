@@ -1,6 +1,21 @@
 # Mow & Glow development handoff
 
-## Canonical checkout
+## Jobs, billing and recurrence preview
+
+The local branch `feat/jobs-invoicing-recurring-preview` combines current `main` at `1df4212` with the existing workflow review at `10c65f6`. Run the demo with both public Supabase variables unset. The demo uses fictional customers and records. See the chat handoff for the owner-only preview URL.
+
+- Open Job Requests in the office demo. On Demo unscheduled customer, choose **Create invoice**, enter a price and save. Return to the request and use **Open invoice**. Close the request and repeat from **Closed**. The accepted mowing quote in Quotes has a separate billing path.
+- Open `/?demo=field&view=jobs` at phone width. Complete **Demo regular mow** and check **History** and **Upcoming**. In the same browser tab, switch to `/?demo=populated&view=jobs`. Find the completed visit and create or reopen its draft with the office permissions.
+- In the office demo, open the **Demo regular mow** job details and expand **Recurring service**. Change the booked date using **This visit** and compare its next Friday with the original appointment. Use **Future visits** to move the series from the chosen appointment. Completed and cancelled history stays available.
+- Settings shows the demo business as unregistered for GST. The standard invoice uses the Invoice heading and zero GST. A registered tenant uses its configured rate for new or edited drafts.
+
+The six-week window fills on recurrence setup, completion, future rescheduling and the first authenticated Jobs, Today or Schedule view opened in a session. It can skip elapsed slots that were never booked. A single-visit calendar clear or cancellation keeps its slot and record. Series crew defaults come from the assignments at setup. The initial service scope is copied into each new visit. An existing chain is adopted only when its recorded identity, slot dates and rule agree. Ambiguous chains retain the existing completion path and require review before future-visit edits.
+
+Monthly billing is pending because no reliable monthly billing configuration exists in the app. The scheduling cadence called Monthly is independent of billing. Monthly invoice generation awaits that configuration. The review needs a physical iPhone and VoiceOver pass.
+
+The demo build, lint, type check, 157 unit tests, 26 Chromium workflows and 7 emulated mobile WebKit workflows passed. The Jobs screens passed axe checks at 320, 390 and 1280 CSS pixels. Database verification used synthetic tenants in disposable PostgreSQL with Supabase Auth and PostgREST. The fresh and legacy migration suites, competing invoice writes, recurring completion races, rollback and three signed-in browser workflows passed. The full Supabase CLI stack hit the environment disk limit, so the checks used the separate local components. Full Storage service checks remain pending.
+
+## Previous Windows review
 
 `C:\Users\DeV OP\.codex\worktrees\mg-workflow-demo\MG-Webapp` on `feat/mg-workflow-review`. The workflow implementation under review is `41131d1`. The primary `MG-Webapp` checkout on `chore/takeover-setup` owns the shared Git metadata. Keep it in place.
 

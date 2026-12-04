@@ -408,7 +408,6 @@ export function DashboardView({
             <button
               type="button"
               className="hub-domain-pill"
-              aria-label="View job board kanban"
               onClick={() => onNavigate("jobs")}
             >
               <Columns3 aria-hidden="true" size={13} />
@@ -529,7 +528,6 @@ export function DashboardView({
               <button
                 type="button"
                 className="hub-domain-pill"
-                aria-label="View assigned requests"
                 onClick={() => onNavigate("requests")}
               >
                 <span>Job Requests</span>

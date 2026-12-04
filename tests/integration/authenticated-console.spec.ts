@@ -148,6 +148,7 @@ test("Joseph rejects a stale next-stop approval after the same visit changes", a
   try {
     await otherTab.goto("/?view=jobs");
     const card = otherTab.getByRole("article").filter({ hasText: customer });
+    await card.getByRole("button", { name: /Actions for/ }).click();
     await card.getByRole("button", { name: "Start", exact: true }).click();
     await expect(card.getByText("In Progress", { exact: true })).toBeVisible();
   } finally {
@@ -163,4 +164,53 @@ test("Joseph rejects a stale next-stop approval after the same visit changes", a
   await expect(page.getByText(/Not sent\./)).toBeVisible();
   await page.reload();
   await expect(page.locator(".joseph-brief__header").getByText("Running late", { exact: true })).toBeVisible();
+});
+
+test("an assigned technician completes a recurring visit from the phone Jobs list", async ({ page }) => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const owner = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const login = await owner.auth.signInWithPassword({
+    email: "tenant-a-owner@example.test", password: "MowGlowLocalTest123!",
+  });
+  expect(login.error).toBeNull();
+  const company = "ce000000-0000-4000-8000-000000000001";
+  const customer = `Field mow ${randomUUID()}`;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(new Date());
+  const booked = await owner.rpc("schedule_work_job", { target_business_id: company, draft: {
+    inlineClient: { name: customer, siteAddress: "12 Sample Road, Example QLD" },
+    category: "Lawn Mowing", scope: "Trim the lawn and edges",
+    scheduledStart: `${today}T09:00:00+10:00`, profileIds: ["ce000000-0000-4000-8000-000000000013"],
+  } });
+  expect(booked.error).toBeNull();
+  const registered = await owner.rpc("update_work_job", {
+    target_business_id: company, target_job_id: booked.data, target_status: "scheduled", job_notes: "",
+    recurrence_frequency: "weekly", recurrence_interval: 2, change_schedule: false, new_start: null,
+  });
+  expect(registered.error).toBeNull();
+  const appointments = () => owner.from("jobs").select("id,status,recurring_slot,scheduled_start")
+    .eq("recurring_service_id", booked.data).order("recurring_slot");
+  const before = await appointments();
+  expect(before.error).toBeNull();
+  expect(before.data?.length).toBeGreaterThan(1);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/sign-in?next=%2F%3Fview%3Djobs");
+  await page.getByLabel("Email", { exact: true }).fill("tenant-a-tech@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("MowGlowLocalTest123!");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+  const visit = page.getByRole("region", { name: "Jobs list" }).getByRole("article").filter({ hasText: customer });
+  await expect(page.getByLabel("Assigned to")).toHaveValue("mine");
+  await visit.getByRole("button", { name: "Complete job", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Job completed" })).toContainText("Next visit booked");
+  await page.getByRole("button", { name: /History/ }).click();
+  await expect(visit.getByText("Completed", { exact: true })).toBeVisible();
+  await expect(visit.getByRole("button", { name: /invoice/ })).toHaveCount(0);
+
+  const after = await appointments();
+  expect(after.error).toBeNull();
+  expect(after.data).toEqual(before.data?.map((entry) => entry.id === booked.data ? { ...entry, status: "completed" } : entry));
 });

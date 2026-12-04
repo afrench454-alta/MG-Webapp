@@ -22,6 +22,7 @@ export const businessProfileUpdateSchema = z.object({
   website: z.string().trim().max(200).optional().default(""),
   paymentTo: z.string().trim().max(160).optional().default(""),
   bsb: z.string().trim().max(20).optional().default(""),
+  invoiceGstRegistered: z.boolean().optional(),
   accountNumber: z.string().trim().max(20).optional().default(""),
 });
 

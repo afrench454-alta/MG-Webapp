@@ -1,4 +1,4 @@
-import { lineItemSubtotal, type BusinessProfile, type Invoice } from "../domain";
+import { lineItemSubtotal, type BusinessProfile, type Invoice, type LineItem } from "../domain";
 import { invoicePaymentSchema, type InvoicePaymentInput } from "./invoice-contract";
 import { OperationsRuleError } from "./operations-rules";
 
@@ -11,6 +11,17 @@ function cents(value: number) {
 }
 
 export const invoiceLineTotal = lineItemSubtotal;
+
+export function invoiceTax(items: LineItem[], ratePercent: number): number {
+  const rateBasisPoints = BigInt(Math.round(ratePercent * 100));
+  const taxCents = items.reduce((sum, item) => {
+    const quantity = Math.round(Number(item.quantity || 0) * 1000);
+    const rate = Math.round(Number(item.rate || 0) * 100);
+    if (!Number.isSafeInteger(quantity) || !Number.isSafeInteger(rate)) return sum;
+    return sum + (BigInt(quantity) * BigInt(rate) * rateBasisPoints + BigInt(5_000_000)) / BigInt(10_000_000);
+  }, BigInt(0));
+  return Number(taxCents) / 100;
+}
 
 export function invoiceAmounts(invoice: Invoice) {
   const subtotal = invoice.subtotal ?? invoice.items.reduce((sum, item) => sum + cents(invoiceLineTotal(item)), 0) / 100;

@@ -64,6 +64,8 @@ export const jobUpdateSchema = z.object({
   notes: z.string().trim().max(20_000),
   recurrence: z.enum(["One-off", "Weekly", "Fortnightly", "Four-weekly", "Monthly"]),
   scheduledStart: z.string().datetime({ offset: true }).nullable().optional(),
+  scheduleScope: z.enum(["visit", "future"]).optional(),
+  changeRecurrence: z.boolean().optional(),
 });
 
 export const jobAssignmentsSchema = z.object({
@@ -93,7 +95,7 @@ export type JobNoteInput = z.infer<typeof jobNoteSchema>;
 type ActionFailure = Readonly<{ ok: false; message: string }>;
 export type QuoteActionResult = Readonly<{ ok: true; quote: Quote; client?: Client; job?: Job }> | ActionFailure;
 export type JobActionResult =
-  | Readonly<{ ok: true; job: Job; nextJob?: Job; client?: Client }>
+  | Readonly<{ ok: true; job: Job; nextJob?: Job; relatedJobs?: Job[]; client?: Client }>
   | ActionFailure;
 export type InvoiceActionResult = Readonly<{ ok: true; invoice: Invoice; client?: Client }> | ActionFailure;
 export type DeleteActionResult = Readonly<{ ok: true; id: string }> | ActionFailure;

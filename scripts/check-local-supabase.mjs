@@ -87,21 +87,53 @@ async function verifyVisitBilling(owner) {
       issueDate: "2026-11-25", notes: "", idempotencyKey: randomUUID(), items },
   });
   const invoices = await Promise.all([bill({ jobId }), bill({ quoteId })]);
-  const savedInvoices = invoices.filter((attempt) => !attempt.error);
-  assert.equal(savedInvoices.length, 1, "Competing sources must bill the visit once");
-  assert.match(invoices.find((attempt) => attempt.error).error.message, /already exists/i);
-  const invoiceId = value(savedInvoices[0], "Read saved invoice ID");
+  const invoiceId = value(invoices[0], "Bill a completed visit");
+  assert.equal(value(invoices[1], "Bill the same visit from an accepted quote"), invoiceId);
 
   const revisionId = value(await owner.rpc("revise_work_quote", {
     target_business_id: tenant, target_quote_id: quoteId,
   }), "Revise accepted visit quote");
   value(await accept(revisionId), "Accept visit quote revision");
   const revisedBilling = await bill({ quoteId: revisionId });
-  databaseDenied(revisedBilling, ["P0001"], "Duplicate billing from a revised visit quote");
-  assert.match(revisedBilling.error.message, /already exists/i);
+  assert.equal(value(revisedBilling, "Bill from the accepted quote revision"), invoiceId);
   const results = value(await owner.from("invoices").select("id,total").eq("job_id", jobId), "Reload visit invoice");
   assert.deepEqual(results, [{ id: invoiceId, total: 200 }]);
   console.log("PASS concurrent direct-job quotes, competing invoice sources and revision guard over PostgREST");
+}
+
+async function verifyRecurringCompletion(owner, technician, otherOwner) {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const jobId = value(await owner.rpc("schedule_work_job", {
+    target_business_id: tenant,
+    draft: { category: "Lawn Mowing", scope: "Synthetic recurring mow", scheduledStart: `${today}T08:30:00+10:00`,
+      inlineClient: { name: "Recurring race", siteAddress: "31 Synthetic Road, Example QLD" },
+      profileIds: ["ce000000-0000-4000-8000-000000000013"] },
+  }), "Book an assigned mow");
+  const change = { target_business_id: tenant, target_job_id: jobId, job_notes: "",
+    change_schedule: false, new_start: null };
+  value(await owner.rpc("update_work_job", {
+    ...change, target_status: "scheduled", recurrence_frequency: "weekly", recurrence_interval: 2,
+  }), "Register a fortnightly mow");
+  const visits = () => owner.from("jobs").select("id,updated_at,status,recurring_slot")
+    .eq("recurring_service_id", jobId).order("recurring_slot");
+  const before = value(await visits(), "Read the pre-booked schedule");
+  assert.equal(before.length, 4);
+  const complete = { ...change, target_status: "completed", recurrence_frequency: null, recurrence_interval: null,
+    expected_updated_at: before[0].updated_at, change_recurrence: false };
+  databaseDenied(await otherOwner.rpc("update_work_job", complete), ["42501"], "Cross-tenant completion");
+  assert.deepEqual(value(await otherOwner.from("jobs").select("id").eq("recurring_service_id", jobId), "Cross-tenant visit filter"), []);
+
+  const results = await Promise.all([
+    technician.rpc("update_work_job", complete), technician.rpc("update_work_job", complete),
+    owner.rpc("refresh_recurring_visits"),
+  ]);
+  assert.equal(value(results[0], "Complete an assigned recurring visit"), before[1].id);
+  assert.equal(value(results[1], "Replay completion with the original version"), before[1].id);
+  value(results[2], "Refresh the schedule during completion");
+  const after = value(await visits(), "Verify visit IDs after concurrent writes");
+  assert.deepEqual(after.map((entry) => entry.id), before.map((entry) => entry.id));
+  assert.equal(after[0].status, "completed");
+  console.log("PASS concurrent recurring completion and scheduling refresh over PostgREST");
 }
 
 async function run() {
@@ -136,7 +168,7 @@ async function run() {
   assert.equal(value(await otherOwner.rpc("current_business_id"), "Other owner membership"),
     "ce000000-0000-4000-8000-000000000002");
 
-  for (const suite of ["invoice-integrity", "workflow-operations", "joseph-confirmation"]) {
+  for (const suite of ["invoice-integrity", "workflow-operations", "recurring-visits", "joseph-confirmation"]) {
     const result = spawnSync("psql", [
       "--no-psqlrc", "--no-password", "--set", "ON_ERROR_STOP=1",
       "--host", database.hostname, "--port", database.port,
@@ -225,6 +257,7 @@ async function run() {
   console.log("PASS Supabase Auth, PostgREST financial permissions and payment persistence, Storage policies, and SQL suites");
 
   await verifyVisitBilling(owner);
+  await verifyRecurringCompletion(owner, technician, otherOwner);
 
   if (process.argv.includes("--browser")) {
     const playwright = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));

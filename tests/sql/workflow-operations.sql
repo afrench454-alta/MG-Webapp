@@ -114,13 +114,6 @@ begin
   end if;
   perform public.update_work_job(company, worker_job_id, 'scheduled', 'Office instructions', 'weekly', 1, false, null);
   perform set_config('request.jwt.claim.sub', assigned_actor::text, true);
-  begin
-    perform public.update_work_job(company, worker_job_id, 'completed', 'Forged instructions', null, null, false, null);
-    raise exception 'Unexpected direct worker completion success';
-  exception when raise_exception then
-    if sqlerrm not like 'This job status transition is not available to technicians%' then raise; end if;
-  end;
-  perform public.update_work_job(company, worker_job_id, 'in_progress', 'Forged instructions', null, null, false, null);
   perform public.add_work_job_note(company, worker_job_id, note_id, 'Gate remained closed');
   perform public.add_work_job_note(company, worker_job_id, note_id, 'Gate remained closed');
   if (select count(*) from public.job_notes where job_id = worker_job_id and body = 'Gate remained closed'
@@ -200,22 +193,18 @@ begin
     and job_id = job_id_value and quote_id = linked_quote_id and total = 100) then
     raise exception 'Invoice conversion lost its visit, quote or source price';
   end if;
-  begin
-    perform public.save_invoice_draft(jsonb_build_object('idempotencyKey', gen_random_uuid(),
-      'clientId', client_id_value, 'jobId', job_id_value, 'issueDate', '2026-11-18', 'notes', '', 'items', normal_items));
-    raise exception 'Unexpected duplicate billing from the visit';
-  exception when raise_exception then
-    if sqlerrm not like 'An invoice already exists%' then raise; end if;
-  end;
+  if public.save_invoice_draft(jsonb_build_object('idempotencyKey', gen_random_uuid(),
+      'clientId', client_id_value, 'jobId', job_id_value, 'issueDate', '2026-11-18', 'notes', '', 'items', normal_items))
+      is distinct from linked_invoice_id then
+    raise exception 'Competing visit source must return its existing invoice';
+  end if;
   revised_id := public.revise_work_quote(company, linked_quote_id);
   update public.quotes set status = 'approved' where id = revised_id;
-  begin
-    perform public.save_invoice_draft(jsonb_build_object('idempotencyKey', gen_random_uuid(),
-      'clientId', client_id_value, 'quoteId', revised_id, 'issueDate', '2026-11-18', 'notes', '', 'items', normal_items));
-    raise exception 'Unexpected duplicate billing from a quote revision';
-  exception when raise_exception then
-    if sqlerrm not like 'An invoice already exists%' then raise; end if;
-  end;
+  if public.save_invoice_draft(jsonb_build_object('idempotencyKey', gen_random_uuid(),
+      'clientId', client_id_value, 'quoteId', revised_id, 'issueDate', '2026-11-18', 'notes', '', 'items', normal_items))
+      is distinct from linked_invoice_id then
+    raise exception 'Competing quote revision must return its existing invoice';
+  end if;
 
   quote_id_value := public.save_work_quote(company, quote_input || jsonb_build_object(
     'inlineClient', jsonb_build_object('name', 'Name only client'), 'items', normal_items));

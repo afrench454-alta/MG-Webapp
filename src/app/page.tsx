@@ -11,7 +11,7 @@ import { deleteJobRequestAction, saveJobRequestAction, setJobRequestClosedAction
 import { listJobRequests } from "@/features/console/data/job-request-repository";
 import { deleteInvoiceAction, deleteJobAction, deleteJobPhotoAction, deleteQuoteAction, finalizeInvoiceAction, markInvoiceSentAction, saveInvoiceAction, saveQuoteAction, scheduleJobAction, updateInvoicePaymentAction, updateJobAction, updateJobAssignmentsAction, updateQuoteStatusAction, uploadJobPhotoAction, voidInvoiceAction } from "@/features/console/data/operations-actions";
 import { listInvoices, listJobs, listQuotes } from "@/features/console/data/operations-repository";
-import { addJobNoteAction, reviseQuoteAction } from "@/features/console/data/operations-actions";
+import { addJobNoteAction, refreshRecurringVisitsAction, reviseQuoteAction } from "@/features/console/data/operations-actions";
 import { estimateJobAction } from "@/features/console/data/estimator-actions";
 import { askJosephAction } from "@/features/console/data/joseph-actions";
 import { sendQuestionnaireAction } from "@/features/console/data/questionnaire-actions";
@@ -48,7 +48,7 @@ async function loadHomeSlice<T>(label: string, task: Promise<T>, fallback: T): P
 export default async function Home({ searchParams }: PageProps<"/">) {
   if (!isSupabaseConfigured()) {
     const { demo } = await searchParams;
-    if (demo === "populated" || demo === "field") return <ConsoleApp sessionDemo={demo} {...populatedDemo(undefined, demo === "field")} />;
+    if (demo === "populated" || demo === "field") return <ConsoleApp key={demo} sessionDemo={demo} {...populatedDemo(undefined, demo === "field")} />;
     return <ConsoleApp />;
   }
 
@@ -116,6 +116,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
       onDeleteQuote={deleteQuoteAction}
       onScheduleJob={scheduleJobAction}
       onUpdateJob={updateJobAction}
+      onRefreshVisits={refreshRecurringVisitsAction}
       onAddJobNote={addJobNoteAction}
       onUpdateJobAssignments={updateJobAssignmentsAction}
       onUploadJobPhoto={uploadJobPhotoAction}

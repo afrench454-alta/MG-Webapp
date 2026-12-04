@@ -146,3 +146,9 @@ test("describeJobUpdate: names reschedule vs clear vs status", () => {
     "Job moved to on hold.",
   );
 });
+
+test("monthly recurring slots recover their original Brisbane day after February", () => {
+  const january = "2027-01-30T23:00:00.000Z";
+  assert.equal(nextScheduledIso(january, "Monthly", 1), "2027-02-27T23:00:00.000Z");
+  assert.equal(nextScheduledIso(january, "Monthly", 2), "2027-03-30T23:00:00.000Z");
+});

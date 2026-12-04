@@ -196,14 +196,29 @@ begin
   if exists (select 1 from public.invoices where id = invoice_id) then raise exception 'Tenant B read Tenant A invoice'; end if;
 
   perform set_config('request.jwt.claim.sub', 'b1000000-0000-4000-8000-000000000001', true);
+  update public.business_settings set invoice_gst_registered = true, default_tax_rate = 10
+    where business_id = tenant;
+  changed_draft := old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(),
+    'items', '[{"description":"Taxed test line","quantity":2,"rate":100}]'::jsonb);
+  invoice_id := public.save_invoice_draft(changed_draft);
+  if not exists (select 1 from public.invoices where id = invoice_id and tax_total = 20 and total = 220) then
+    raise exception 'Configured registration and tax rate were not applied';
+  end if;
+  update public.business_settings set invoice_gst_registered = false where business_id = tenant;
+
   direct_invoice := public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'requestId', direct_request));
   insert into public.jobs (business_id,client_id,service_address_id,job_request_id,title,status)
     values (tenant, customer, site, direct_request, 'Later visit', 'completed') returning id into request_visit_id;
+  if public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(),
+      'jobId', request_visit_id)) is distinct from direct_invoice then
+    raise exception 'Later visit did not reuse the direct request invoice';
+  end if;
   begin
-    perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'jobId', request_visit_id));
-    raise exception using errcode = 'XX000', message = 'Later visit duplicated the direct request invoice';
+    perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(),
+      'requestId', direct_request, 'propertyId', 'b4000000-0000-4000-8000-000000000002'));
+    raise exception using errcode = 'XX000', message = 'Accepted a different primary site for the linked request';
   exception when raise_exception then
-    if sqlerrm not like '%already exists%' then raise; end if;
+    if sqlerrm not like '%primary service site%' then raise; end if;
   end;
   begin
     perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'requestId', visit_request));
@@ -212,13 +227,11 @@ begin
     if sqlerrm not like '%has visits%' then raise; end if;
   end;
   perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'jobId', request_visit));
-  perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'jobId', quote_visit));
-  begin
-    perform public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'quoteId', accepted_quote));
-    raise exception using errcode = 'XX000', message = 'Quote conversion duplicated an existing invoice for its completed visit';
-  exception when raise_exception then
-    if sqlerrm not like '%completed visit%' and sqlerrm not like '%already exists%' then raise; end if;
-  end;
+  invoice_id := public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(), 'jobId', quote_visit));
+  if public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(),
+      'quoteId', accepted_quote)) is distinct from invoice_id then
+    raise exception 'Quote conversion did not reuse the completed visit invoice';
+  end if;
 
   perform public.transition_invoice(direct_invoice, 'issue', 1);
   replacement_id := public.save_invoice_draft(old_draft || jsonb_build_object('idempotencyKey', gen_random_uuid(),

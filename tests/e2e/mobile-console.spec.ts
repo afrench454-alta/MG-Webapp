@@ -11,23 +11,23 @@ test.describe("Mow & Glow Console - Mobile", () => {
   test("uses a phone shell with dock navigation", async ({ page }) => {
     await expect(page.getByRole("button", { name: "Open navigation" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Quick navigation" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Jobs", exact: true })).toBeVisible();
 
     const dock = page.getByRole("navigation", { name: "Quick navigation" });
     await expect(dock.getByRole("button")).toHaveText(["Today", "Jobs", "More"]);
 
     await dock.getByRole("button", { name: "Jobs" }).click();
     await expect(page.getByRole("heading", { name: "Jobs", exact: true })).toBeVisible();
-    await expect(page.getByLabel("Job status")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Filter jobs by date" })).toBeVisible();
     await expect(page).toHaveURL(/[?&]view=jobs/);
     await page.reload();
-    await expect(page.getByLabel("Job status")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Filter jobs by date" })).toBeVisible();
 
     await dock.getByRole("button", { name: "More" }).click();
     await page.getByRole("button", { name: "Quotes", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Quotes" })).toBeVisible();
     await page.goBack();
-    await expect(page.getByLabel("Job status")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Filter jobs by date" })).toBeVisible();
   });
 
   test("does not horizontally overflow the iPhone 12 Pro viewport", async ({ page }) => {
@@ -43,12 +43,18 @@ test.describe("Mow & Glow Console - Mobile", () => {
   test("shows and bookmarks a populated phone job in every status", async ({ page }) => {
     await page.goto("/?demo=populated&view=jobs");
     const list = page.getByRole("region", { name: "Jobs list" });
-    for (const status of ["unscheduled", "scheduled", "in-progress", "on-hold", "completed", "cancelled"]) {
-      await page.getByLabel("Job status").selectOption(status);
-      await expect(list.getByRole("article")).toHaveCount(1);
-      await expect(list.getByText(`Demo ${status.replaceAll("-", " ")} customer`)).toBeVisible();
+    for (const [filter, statuses] of [
+      ["Today", ["in progress", "on hold", "regular mow"]],
+      ["Upcoming", ["scheduled"]],
+      ["Unscheduled", ["unscheduled"]],
+      ["History", ["completed", "cancelled"]],
+    ] as const) {
+      await page.getByRole("group", { name: "Filter jobs by date" }).getByRole("button", { name: new RegExp(filter) }).click();
+      if (filter !== "Upcoming") await expect(list.getByRole("article")).toHaveCount(statuses.length);
+      for (const status of statuses) await expect(list.getByText(status === "regular mow" ? "Demo regular mow" : `Demo ${status} customer`, { exact: true })).toBeVisible();
+      if (filter === "Upcoming") await expect(list.getByText("Demo regular mow", { exact: true }).first()).toBeVisible();
     }
-    await list.getByRole("button", { name: /Demo cancelled customer/ }).click();
+    await list.getByRole("button", { name: /^Lawn Mowing Cancelled Demo cancelled customer/ }).click();
     await expect(page).toHaveURL(/[?&]record=demo-job-cancelled/);
     await page.reload();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -84,4 +90,43 @@ test("records a synthetic payment where the browser only exposes getRandomValues
   await dialog.getByLabel("Payment method").selectOption("cash");
   await dialog.getByRole("button", { name: "Record payment", exact: true }).click();
   await expect(page.getByText("Payment recorded.")).toBeVisible();
+});
+
+test("shows one keyboard-focusable primary action for an assigned visit at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/?demo=field&view=jobs");
+  const list = page.getByRole("region", { name: "Jobs list" });
+  await expect(page.getByLabel("Assigned to")).toHaveValue("mine");
+  const visit = list.getByRole("article").filter({ hasText: "Demo regular mow" });
+  const complete = visit.getByRole("button", { name: "Complete job", exact: true });
+  await expect(complete).toBeVisible();
+  expect((await complete.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await complete.focus();
+  await expect(complete).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Job completed" })).toContainText("Next visit booked");
+  await page.getByRole("group", { name: "Filter jobs by date" }).getByRole("button", { name: /History/ }).click();
+  await expect(visit).toBeVisible();
+});
+
+test("opens the office invoice for the demo visit completed in field mode in the same tab", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?demo=field&view=jobs");
+  const job = page.getByRole("region", { name: "Jobs list" }).getByRole("article").filter({ hasText: "Demo regular mow" });
+  await job.getByRole("button", { name: "Complete job", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Job completed" })).toBeVisible();
+  await page.goto("/?demo=populated&view=jobs");
+  const history = page.getByRole("button", { name: /History/ });
+  await history.click();
+  await job.getByRole("button", { name: "Create invoice", exact: true }).click({ timeout: 4500 });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Scope of work")).toHaveValue("Fortnightly front lawn mow and edge trim.");
+  await dialog.getByLabel("Item 1 unit price").fill("90");
+  await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Invoice saved as draft.")).toBeVisible();
+  await page.goto("/?demo=populated&view=jobs");
+  await history.click();
+  await job.getByRole("button", { name: "Open invoice", exact: true }).click();
+  await expect(dialog.getByText("$90.00", { exact: true }).first()).toBeVisible();
 });

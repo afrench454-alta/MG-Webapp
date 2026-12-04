@@ -94,10 +94,10 @@ test.describe("Mow & Glow Console - Demo Mode", () => {
 
     await page.goto("/?demo=populated&view=jobs");
     await page.getByRole("button", { name: /Synthetic direct browser visit/ }).click();
-    await expect(form.getByRole("button", { name: "Complete", exact: true })).toBeVisible();
+    await expect(form.getByRole("button", { name: "Complete job", exact: true })).toBeVisible();
     const jobUrl = page.url();
     expect(new URL(jobUrl).searchParams.get("record")).toBeTruthy();
-    await form.getByRole("button", { name: "Complete", exact: true }).click();
+    await form.getByRole("button", { name: "Complete job", exact: true }).click();
     await expect(form.getByRole("button", { name: "Create invoice", exact: true })).toBeVisible();
     await page.reload();
     await page.getByRole("button", { name: "Create quote", exact: true }).click();
@@ -118,7 +118,7 @@ test.describe("Mow & Glow Console - Demo Mode", () => {
     await page.getByRole("button", { name: /save.*draft/i }).click();
     await expect(page.getByText("Invoice saved as draft.")).toBeVisible();
     await page.goto(jobUrl);
-    await page.getByRole("button", { name: "View invoice", exact: true }).click();
+    await form.getByRole("button", { name: "Open invoice", exact: true }).click();
     await expect(page.getByRole("dialog").getByText("Hedge trimming", { exact: true })).toBeVisible();
     const invoiceId = new URL(page.url()).searchParams.get("record");
     expect(invoiceId).toBeTruthy();
@@ -134,15 +134,16 @@ test.describe("Mow & Glow Console - Demo Mode", () => {
     expect(new URL(page.url()).searchParams.get("record")).toBe(invoiceId);
   });
 
-  test("only counts urgent alerts among 51 items and clears a resolved job", async ({ page }) => {
+  test("only counts urgent alerts among 50 items and clears a resolved job", async ({ page }) => {
     await page.goto("/?demo=populated&view=jobs");
     const alertButton = page.getByRole("button", { name: "Operational alerts" });
     await expect(alertButton).toHaveText("1");
     await alertButton.click();
-    await expect(page.getByRole("heading", { name: "Operational alerts (51)" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Operational alerts (50)" })).toBeVisible();
     await page.getByRole("button", { name: "Open job", exact: true }).click();
     await page.getByRole("button", { name: "Close dialog" }).click();
     const pausedCard = page.getByRole("article").filter({ hasText: "Demo on hold customer" });
+    await pausedCard.getByRole("button", { name: /Actions for/ }).click();
     await pausedCard.getByRole("button", { name: "Start", exact: true }).click();
     await expect(alertButton).toHaveText("");
   });
@@ -231,6 +232,7 @@ test.describe("Mow & Glow Console - Demo Mode", () => {
     const when = page.getByLabel(/Date & time/);
     await expect(when).toBeVisible();
     await when.fill("2026-09-22T14:00");
+    await page.getByRole("button", { name: "Save schedule" }).click();
     await expect(page.getByText(/Job moved to 22 Sep/)).toBeVisible();
     await page.getByRole("button", { name: "Clear from calendar" }).click();
     await expect(page.getByText("Job cleared from the calendar.")).toBeVisible();
@@ -256,7 +258,7 @@ test("keeps a request visit and its original invoice linked when issuing a repla
   };
 
   await openVisit();
-  await dialog.getByRole("button", { name: "Complete", exact: true }).click();
+  await dialog.getByRole("button", { name: "Complete job", exact: true }).click();
   await expect(dialog.getByRole("button", { name: "Create invoice", exact: true })).toBeVisible();
   await page.reload();
   await dialog.getByRole("button", { name: "Create invoice", exact: true }).click();
@@ -265,8 +267,12 @@ test("keeps a request visit and its original invoice linked when issuing a repla
   await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByText("Invoice saved as draft.")).toBeVisible();
 
-  await openVisit();
-  await dialog.getByRole("button", { name: "View invoice", exact: true }).click();
+  const openFromRequest = async () => {
+    await page.goto("/?demo=populated&view=requests");
+    await page.getByRole("article").filter({ hasText: "Demo unscheduled customer" })
+      .getByRole("button", { name: "Open invoice", exact: true }).click();
+  };
+  await openFromRequest();
   const originalUrl = page.url();
   const originalId = new URL(originalUrl).searchParams.get("record");
   expect(originalId).toBeTruthy();
@@ -300,7 +306,54 @@ test("keeps a request visit and its original invoice linked when issuing a repla
   await page.goto(originalUrl);
   await expect(dialog.getByText("Void", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Initial request mowing", { exact: true })).toBeVisible();
-  await openVisit();
-  await dialog.getByRole("button", { name: "View invoice", exact: true }).click();
+  await openFromRequest();
   expect(new URL(page.url()).searchParams.get("record")).toBe(replacementId);
+});
+
+test("saves a request-only invoice with a blank initial price and opens the same draft from Closed", async ({ page }) => {
+  const requests = "/?demo=populated&view=requests";
+  await page.goto(requests);
+  const request = page.getByRole("article").filter({ hasText: "Demo unscheduled customer" });
+  await request.getByRole("button", { name: "Create invoice", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Scope of work")).toHaveValue("Mow the front lawn and tidy the edges.");
+  const price = dialog.getByLabel("Item 1 unit price");
+  await expect(price).toHaveValue("");
+  await price.fill("90");
+  await dialog.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page.getByText("Invoice saved as draft.")).toBeVisible();
+  await page.goto(requests);
+  await request.getByRole("button", { name: "Open invoice", exact: true }).click();
+  await expect(dialog.getByText("$90.00", { exact: true }).first()).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "INVOICE", exact: true })).toBeVisible();
+  await expect(dialog.getByText("GST", { exact: true })).toHaveCount(0);
+  const record = new URL(page.url()).searchParams.get("record");
+  expect(record).toBeTruthy();
+
+  await page.goto(requests);
+  await request.getByRole("button", { name: "Close request", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close request", exact: true }).click();
+  await expect(page.getByText("Job request closed.")).toBeVisible();
+  await page.getByRole("radio", { name: /Closed/ }).click();
+  await request.getByRole("button", { name: "Open invoice", exact: true }).click();
+  expect(new URL(page.url()).searchParams.get("record")).toBe(record);
+});
+
+test("reschedules one recurring visit before moving future visits", async ({ page }) => {
+  await page.goto("/?demo=populated&view=jobs&record=demo-regular-mow");
+  const dialog = page.getByRole("dialog");
+  const when = dialog.getByLabel("Date & time");
+  const original = await when.inputValue();
+  const movedTo = original.replace("T08:00", "T10:00");
+  await dialog.getByText(/Recurring service · Fortnightly/).click();
+  const upcoming = dialog.getByRole("button", { name: /8:00 am/ }).first();
+  const originalNextVisit = await upcoming.innerText();
+  await when.fill(movedTo);
+  await dialog.getByRole("button", { name: "Save schedule" }).click();
+  await expect(when).toHaveValue(movedTo);
+  await expect(upcoming).toHaveText(originalNextVisit);
+  await dialog.getByRole("radio", { name: "Future visits" }).check();
+  await dialog.getByRole("button", { name: "Save schedule" }).click();
+  await expect(page.getByText("Future visits rescheduled.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /10:00 am/ }).first()).toBeVisible();
 });

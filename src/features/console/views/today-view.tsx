@@ -8,9 +8,10 @@ import { brisbaneDateKey } from "../data/work-identity";
 import type { Job } from "../domain";
 
 export function TodayView({
-  jobs, onSchedule, onAllJobs, ...actions
+  jobs, onSchedule, onAllJobs, error, ...actions
 }: JobCardActions & {
   jobs: Job[];
+  error?: string;
   onSchedule?: () => void;
   onAllJobs: () => void;
 }) {
@@ -29,6 +30,7 @@ export function TodayView({
       <PageHeader eyebrow="" title="Today" subtitle={brisbaneDateLabel()}>
         {onSchedule ? <Button icon={CalendarPlus} onClick={onSchedule}>Schedule job</Button> : null}
       </PageHeader>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
       <section aria-label="Today's scheduled jobs" className="field-job-list">
         {todaysJobs.length ? todaysJobs.map((job) => <JobCard key={job.id} job={job} {...actions} />) : <p>No jobs scheduled today.</p>}
       </section>

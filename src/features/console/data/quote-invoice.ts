@@ -14,13 +14,20 @@ export function jobForQuote(quote: Quote, jobs: Job[], quotes: Quote[] = []) {
   }
 }
 
+function billableVisitForQuote(quote: Quote, jobs: Job[], quotes: Quote[]) {
+  const linked = jobForQuote(quote, jobs, quotes);
+  if (linked || !quote.jobRequestId) return linked;
+  const visits = jobs.filter((entry) => entry.jobRequestId === quote.jobRequestId && entry.status !== "cancelled");
+  return visits.length === 1 && !visits[0].quoteId ? visits[0] : undefined;
+}
+
 export function canCreateInvoiceFromQuote(quote: Quote, jobs: Job[] = [], quotes: Quote[] = []): boolean {
-  const visit = jobForQuote(quote, jobs, quotes);
+  const visit = billableVisitForQuote(quote, jobs, quotes);
   return quote.status === "Accepted" && (!visit || visit.status === "completed");
 }
 
 export function liveInvoiceForQuote(quote: Quote, invoices: Invoice[], jobs: Job[] = [], quotes: Quote[] = []): Invoice | undefined {
-  const visit = jobForQuote(quote, jobs, quotes);
+  const visit = billableVisitForQuote(quote, jobs, quotes);
   return invoices.find((invoice) => invoice.documentStatus !== "Void" && (
     invoice.quoteId === quote.id
     || (visit && (invoice.jobId === visit.id || (!invoice.jobId && invoice.quoteId === visit.quoteId)))
@@ -39,18 +46,13 @@ export function invoiceConflict(draft: Partial<InvoiceDraft>, invoices: Invoice[
 
 export function draftInvoiceFromQuote(quote: Quote, clients: Client[], jobs: Job[], quotes: Quote[] = []): InvoiceDraft {
   const client = clients.find((item) => item.id === quote.clientId);
-  const property = client?.properties.find((item) => item.id === quote.serviceAddressId);
-  const completed = jobs.filter((item) => item.status === "completed" && (
-    item.quoteId === quote.id || (quote.jobRequestId && item.jobRequestId === quote.jobRequestId && !item.quoteId)
-  ));
-  const linked = jobForQuote(quote, jobs, quotes);
-  const visit = linked ?? (completed.length === 1 ? completed[0] : undefined);
+  const visit = billableVisitForQuote(quote, jobs, quotes);
   const quoteNumber = quote.documentNumber || quote.id;
   return {
     clientId: client?.id ?? "",
-    propertyId: property?.id ?? "",
+    propertyId: visit?.serviceAddressId ?? quote.serviceAddressId ?? "",
     jobId: visit?.id,
-    sourceLocked: Boolean(linked),
+    sourceLocked: true,
     requestId: quote.jobRequestId || visit?.jobRequestId || undefined,
     quoteId: quote.id,
     scope: quote.scope,
@@ -60,15 +62,20 @@ export function draftInvoiceFromQuote(quote: Quote, clients: Client[], jobs: Job
   };
 }
 
-export function draftInvoiceFromJob(job: Job): Partial<InvoiceDraft> {
+export function draftInvoiceFromJob(job: Job, quotes: Quote[] = []): Partial<InvoiceDraft> {
+  const agreedQuote = quotes.find((quote) => quote.id === job.quoteId && quote.status === "Accepted"
+    && quote.clientId === job.clientId && quote.serviceAddressId === job.serviceAddressId
+    && (quote.jobRequestId ?? null) === (job.jobRequestId ?? null));
   return {
     clientId: job.clientId ?? "",
     propertyId: job.serviceAddressId ?? "",
     jobId: job.id,
+    sourceLocked: true,
+    quoteId: agreedQuote?.id,
     requestId: job.jobRequestId ?? undefined,
     serviceDate: job.dateKey ? job.dateKey.slice(0, 10) : undefined,
     scope: job.scope,
-    items: job.scope.trim() ? [{ description: job.scope, quantity: 1, rate: 0 }] : undefined,
+    items: agreedQuote?.items.map((item) => ({ ...item })) ?? [{ description: job.scope || job.category, quantity: 1, rate: "" }],
   };
 }
 
@@ -77,8 +84,9 @@ export function draftInvoiceFromRequest(request: JobRequest): Partial<InvoiceDra
     clientId: request.clientId ?? "",
     propertyId: request.propertyId ?? "",
     requestId: request.id,
+    sourceLocked: true,
     scope: request.scope,
-    items: request.scope.trim() ? [{ description: request.scope, quantity: 1, rate: 0 }] : undefined,
+    items: [{ description: request.scope || request.category, quantity: 1, rate: "" }],
   };
 }
 
@@ -106,7 +114,7 @@ export function draftInvoiceFromRecord(invoice: Invoice): InvoiceDraft {
     internalNotes: invoice.internalNotes,
     paymentInstructions: invoice.paymentInstructions,
     items: invoice.items.map((item) => ({ ...item })),
-    sourceLocked: Boolean(invoice.replacesInvoiceId || invoice.duplicateSource),
+    sourceLocked: Boolean(invoice.jobId || invoice.requestId || invoice.quoteId || invoice.replacesInvoiceId || invoice.duplicateSource),
   };
 }
 

@@ -1,4 +1,5 @@
 import { invoiceSeed, type Client, type Job, type JobRequest, type JobStatus, type Quote, type TeamMember } from "../domain";
+import { materializeDemoVisits } from "./job-recurrence";
 import { brisbaneDateKey } from "./work-identity";
 
 const manager: TeamMember = { id: "demo-owner", name: "Demo owner", email: "owner@example.test", role: "Owner", isActive: true };
@@ -54,6 +55,23 @@ export function populatedDemo(now = new Date(), field = false) {
       photos: [],
     };
   });
+  const recurringClient: Client = {
+    ...directory[1], id: "demo-client-regular-mow", name: "Demo regular mow", email: "regular-mow@example.test",
+    properties: [{ id: "demo-site-regular-mow", name: "Home", address: "12 Example Road, Demo QLD", cadence: "Fortnightly" }],
+  };
+  const regular = jobs[1];
+  const friday = new Date(`${today}T00:00:00Z`);
+  friday.setUTCDate(friday.getUTCDate() - (friday.getUTCDay() + 2) % 7);
+  const plannedDateKey = `${friday.toISOString().slice(0, 10)}T08:00`;
+  const recurringVisit: Job = {
+    ...regular, id: "demo-regular-mow", category: "Lawn Mowing", client: "Demo regular mow",
+    clientId: recurringClient.id, serviceAddressId: recurringClient.properties[0].id,
+    property: recurringClient.properties[0].name, address: recurringClient.properties[0].address,
+    displayName: "Demo regular mow", date: today, dateKey: `${today}T08:00`, time: "8:00 am",
+    recurrence: "Fortnightly", scope: "Fortnightly front lawn mow and edge trim.",
+    plannedDateKey, demoSeriesAnchor: { dateKey: plannedDateKey, slot: 0 },
+  };
+  const previewJobs = materializeDemoVisits([...jobs, recurringVisit], recurringVisit, now);
   const quotes: Quote[] = Array.from({ length: 48 }, (_, index) => ({
     id: `demo-quote-${index + 1}`,
     clientId: directory[0].id,
@@ -62,7 +80,7 @@ export function populatedDemo(now = new Date(), field = false) {
     issued: today,
     expires: tomorrow,
     validDays: 1,
-    status: "Draft",
+    status: index === 0 ? "Accepted" : "Draft",
     scope: "Quote for routine mowing",
     clientNotes: "",
     items: [{ description: "Mowing", quantity: 1, rate: 80 }],
@@ -74,9 +92,9 @@ export function populatedDemo(now = new Date(), field = false) {
     canManageRequests: !field,
     canManageClients: !field,
     teamMembers: [manager, technician],
-    initialClients: directory,
+    initialClients: [...directory, recurringClient],
     initialJobRequests: field ? [] : requests,
-    initialJobs: jobs,
+    initialJobs: previewJobs,
     initialQuotes: field ? [] : quotes,
     initialInvoices: field ? [] : [{
       ...invoiceSeed, id: "demo-invoice-draft", clientId: directory[0].id, serviceAddressId: directory[0].properties[0].id,

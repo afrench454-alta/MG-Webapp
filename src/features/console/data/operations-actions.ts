@@ -37,6 +37,7 @@ import {
   updateInvoice,
   updateInvoicePayment,
   updateJob,
+  refreshRecurringVisits,
   updateJobAssignments,
   updateQuote,
   updateQuoteStatus,
@@ -137,11 +138,20 @@ export async function updateJobAction(input: unknown): Promise<JobActionResult> 
   const parsed = jobUpdateSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: failure(parsed.error, "Job details are invalid.") };
   try {
-    const { job, nextJob } = await updateJob(await requireBusinessContext(), parsed.data);
+    const result = await updateJob(await requireBusinessContext(), parsed.data);
     revalidatePath("/");
-    return { ok: true, job, nextJob };
+    return { ok: true, ...result };
   } catch (error) {
     return { ok: false, message: failure(error, "The job could not be updated.") };
+  }
+}
+
+export async function refreshRecurringVisitsAction() {
+  try {
+    const jobs = await refreshRecurringVisits(await requireBusinessContext());
+    return { ok: true as const, jobs };
+  } catch (error) {
+    return { ok: false as const, message: failure(error, "Future visits could not be refreshed. Reload to try again.") };
   }
 }
 

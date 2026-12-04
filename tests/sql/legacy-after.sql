@@ -9,6 +9,15 @@ declare
   historical_invoice constant uuid := '1ee00000-0000-4000-8000-000000000002';
   new_invoice uuid;
 begin
+  if not exists (
+    select 1 from public.jobs where id='1dd00000-0000-4000-8000-000000000003'
+      and recurring_service_id='1dd00000-0000-4000-8000-000000000002' and recurring_slot=1
+      and scheduled_start='2026-11-27 09:00+10'::timestamptz and planned_start=scheduled_start
+  ) or not exists (
+    select 1 from public.jobs where id='1dd00000-0000-4000-8000-000000000004'
+      and recurring_service_id is null and scheduled_start='2026-11-16 09:00+10'::timestamptz
+  ) then raise exception 'The migration did not distinguish the known and ambiguous legacy recurrence chains'; end if;
+
   if (select count(*) from public.invoices where job_id=job and duplicate_source) <> 2 then
     raise exception 'Historical duplicate source links were lost';
   end if;
