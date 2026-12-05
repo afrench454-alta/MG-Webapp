@@ -27,12 +27,12 @@ html[data-phone="true"] .sidebar {
   width: min(320px, 88vw);
   max-width: min(320px, 88vw);
   transform: translateX(-102%);
-  box-shadow: var(--shadow-dialog);
   transition: transform 180ms ease;
 }
 
 html[data-phone="true"] .sidebar--open {
   transform: translateX(0);
+  box-shadow: var(--shadow-dialog);
 }
 
 html[data-phone="true"] .icon-button.sidebar__close {
@@ -167,21 +167,6 @@ html[data-phone="true"] .mobile-agenda {
   gap: 10px;
 }
 
-html[data-phone="true"] .job-board,
-html[data-phone="true"] .job-board--done {
-  display: grid;
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: min(82vw, 320px);
-  gap: 12px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
-  margin-inline: -16px;
-  padding: 2px 16px 10px;
-  -webkit-overflow-scrolling: touch;
-}
-
 /* P1 field-ops: 44px targets, iOS dialog height, reduced motion.
    Scoped to html[data-phone] so desktop console.css is unchanged. */
 html[data-phone="true"] .icon-button {
@@ -213,5 +198,90 @@ html[data-phone="true"] .dialog {
   html[data-phone="true"] .questionnaire-card {
     transition: none;
     transform: none;
+  }
+}
+/* Field lists share the job card with the desktop board. */
+.field-job-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin-block: 16px 24px;
+}
+
+.field-job-list .job-card__action-btn,
+.field-job-list .job-card__map-link,
+.job-status-filter select {
+  min-height: 44px;
+}
+
+.job-status-filter {
+  display: grid;
+  gap: 4px;
+}
+
+.job-status-filter select {
+  max-width: 100%;
+}
+
+.inline-client-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.inline-client-fields__matches {
+  display: grid;
+  gap: 8px;
+}
+
+.job-period-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.job-period-filters .filter-chip,
+.job-card__menu > button,
+.job-card__menu .button,
+.job-card__menu a {
+  min-height: 44px;
+}
+
+.job-card__menu > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.job-card__menu > div:not([hidden]) {
+  display: grid;
+  gap: 4px;
+}
+
+.job-schedule-scope {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.job-schedule-scope .checkbox-row {
+  min-height: 44px;
+}
+
+.job-detail details.recurrence-row {
+  display: block;
+}
+
+@media (max-width: 600px) {
+  .job-schedule__controls {
+    display: grid;
+    min-width: 0;
   }
 }

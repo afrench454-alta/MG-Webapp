@@ -1198,7 +1198,7 @@ textarea {
   place-items: center;
   padding: 0 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 10px;
   font-weight: 500;
@@ -1479,16 +1479,10 @@ textarea {
 
 .job-board {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
   gap: 16px;
-  width: 100%;
   min-width: 0;
-  overflow: visible;
   align-items: start;
-}
-
-.job-board--done {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .job-column {
@@ -1497,7 +1491,7 @@ textarea {
   display: grid;
   align-content: start;
   gap: 10px;
-  padding: 18px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--panel-soft);
@@ -1532,7 +1526,8 @@ textarea {
 .job-card {
   width: 100%;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
   align-items: start;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1555,7 +1550,9 @@ textarea {
   width: 100%;
   display: grid;
   gap: 6px;
-  padding: 14px 8px 14px 4px;
+  min-width: 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
   border: 0;
   color: inherit;
   background: transparent;
@@ -1565,8 +1562,29 @@ textarea {
 .job-card__meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.job-card[draggable="true"] .job-card__meta {
+  padding-inline-end: 22px;
+}
+
+.job-card__field-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.job-card__menu:has([aria-expanded="true"]) {
+  flex-basis: 100%;
+}
+
+.job-card__open:focus-visible {
+  outline-offset: -3px;
 }
 
 .job-card__meta small,
@@ -1603,9 +1621,9 @@ textarea {
 }
 
 .drag-handle {
-  display: grid;
-  place-items: start center;
-  padding-top: 16px;
+  position: absolute;
+  inset-block-start: 16px;
+  inset-inline-end: 12px;
   color: var(--muted);
 }
 
@@ -1892,7 +1910,15 @@ textarea {
   min-width: 0;
 }
 
-.line-item-qty select {
+.line-items-section {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.line-item-qty select,
+.line-item-qty input[placeholder="Unit"] {
   width: 100%;
   min-height: 44px;
   padding: 8px 6px;
@@ -2357,6 +2383,25 @@ html[data-theme="dark"] .document-view {
 .document-payment dt,
 .document-payment dd {
   margin: 0;
+}
+
+.document-multiline {
+  white-space: pre-line;
+}
+
+.document-sheet :is(p, dd, td, .document-address) {
+  overflow-wrap: anywhere;
+}
+
+.invoice-payment-history {
+  margin-block: 1rem;
+}
+
+.invoice-client-add {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .document-table {
@@ -2957,8 +3002,6 @@ html[data-theme="dark"] .document-view {
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .questionnaire-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace { padding-inline: 34px; }
-  .job-board,
-  .job-board--done { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .line-item-labels,
   .line-item-row { grid-template-columns: minmax(160px, 2fr) 138px 120px 110px 38px; }
 }
@@ -2967,10 +3010,12 @@ html[data-theme="dark"] .document-view {
   .sidebar {
     width: min(320px, 88vw);
     transform: translateX(-102%);
-    box-shadow: var(--shadow-dialog);
     transition: transform 180ms ease;
   }
-  .sidebar--open { transform: translateX(0); }
+  .sidebar--open {
+    transform: translateX(0);
+    box-shadow: var(--shadow-dialog);
+  }
   .sidebar__close { display: inline-grid; }
   .sidebar-nav button { min-height: 44px; }
   .mobile-scrim {
@@ -3205,24 +3250,6 @@ html[data-theme="dark"] .document-view {
     grid-template-columns: 68px 14px minmax(0, 1fr) 18px;
     gap: 9px;
     padding-inline: 0;
-  }
-  .job-board,
-  .job-board--done {
-    display: grid;
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: min(82vw, 320px);
-    gap: 12px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x mandatory;
-    margin-inline: -16px;
-    padding: 2px 16px 10px;
-    -webkit-overflow-scrolling: touch;
-  }
-  .job-column {
-    scroll-snap-align: start;
-    min-height: min(68vh, 560px);
   }
   .dialog-backdrop { align-items: stretch; padding: 0; }
   .dialog,
@@ -3741,8 +3768,9 @@ button.submission-row {
 
 .top-command-bar__menu-btn {
   display: none;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
+  flex: none;
   place-items: center;
   padding: 0;
   border: 1px solid var(--border);
@@ -3752,6 +3780,7 @@ button.submission-row {
 }
 
 .top-command-bar__identity {
+  min-width: 0;
   display: grid;
   gap: 1px;
 }
@@ -3769,6 +3798,8 @@ button.submission-row {
   font-family: "Work Sans", sans-serif;
   font-size: 15px;
   font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -5064,16 +5095,22 @@ progress.progress-ring::-moz-progress-bar {
 
 @media (max-width: 760px) {
   .top-command-bar {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     padding: 10px 16px;
     gap: 10px;
   }
+  .top-command-bar__identity strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .top-command-bar__search-wrap {
+    grid-column: 1 / -1;
     order: 3;
-    flex: 1 1 100%;
     max-width: none;
   }
-  .top-command-bar__quick-btn span {
+  .top-command-bar__quick-btn span,
+  .top-command-bar__kbd {
     display: none;
   }
   .top-command-bar__quick-btn {
@@ -5100,7 +5137,8 @@ progress.progress-ring::-moz-progress-bar {
 
 /* Phone shell support (html[data-phone="true"]) for Reworked UI Shell */
 html[data-phone="true"] .top-command-bar {
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   padding: calc(10px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
   gap: 10px;
 }
@@ -5111,14 +5149,20 @@ html[data-phone="true"] .top-command-bar__menu-btn {
 
 html[data-phone="true"] .top-command-bar__status-pill,
 html[data-phone="true"] .top-command-bar__quick-btn span,
+html[data-phone="true"] .top-command-bar__kbd,
 html[data-phone="true"] .suite-context-bar__desc,
 html[data-phone="true"] .dialog__esc-pill {
   display: none;
 }
 
+html[data-phone="true"] .top-command-bar__identity strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 html[data-phone="true"] .top-command-bar__search-wrap {
+  grid-column: 1 / -1;
   order: 3;
-  flex: 1 1 100%;
   max-width: none;
 }
 

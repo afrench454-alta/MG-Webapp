@@ -1,0 +1,8 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "feat/mg-workflow-review": false,
+      "feat/jobs-invoicing-recurring-preview": false
+    }
+  }
+}

@@ -13,6 +13,7 @@ export type JobRecurrence = (typeof JOB_RECURRENCE_VALUES)[number];
 
 const BRISBANE_OFFSET = "+10:00";
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
+const BRISBANE_OFFSET_MS = 10 * DEFAULT_DURATION_MS;
 
 export function asJobRecurrence(value: string): JobRecurrence {
   return JOB_RECURRENCE_VALUES.find((item) => item === value) ?? "One-off";
@@ -79,16 +80,24 @@ export function formatBrisbaneSchedule(iso: string): {
 export function nextScheduledIso(
   scheduledStartIso: string,
   recurrence: string,
+  slots = 1,
 ): string | null {
   const label = asJobRecurrence(recurrence);
   if (label === "One-off") return null;
   const start = new Date(scheduledStartIso);
   if (Number.isNaN(start.getTime())) return null;
   const next = new Date(start.getTime());
-  if (label === "Weekly") next.setUTCDate(next.getUTCDate() + 7);
-  else if (label === "Fortnightly") next.setUTCDate(next.getUTCDate() + 14);
-  else if (label === "Four-weekly") next.setUTCDate(next.getUTCDate() + 28);
-  else next.setUTCMonth(next.getUTCMonth() + 1);
+  if (label === "Weekly") next.setUTCDate(next.getUTCDate() + 7 * slots);
+  else if (label === "Fortnightly") next.setUTCDate(next.getUTCDate() + 14 * slots);
+  else if (label === "Four-weekly") next.setUTCDate(next.getUTCDate() + 28 * slots);
+  else {
+    const local = new Date(start.getTime() + BRISBANE_OFFSET_MS);
+    const day = local.getUTCDate();
+    local.setUTCMonth(local.getUTCMonth() + slots, 1);
+    const lastDay = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 0)).getUTCDate();
+    local.setUTCDate(Math.min(day, lastDay));
+    return new Date(local.getTime() - BRISBANE_OFFSET_MS).toISOString();
+  }
   return next.toISOString();
 }
 
@@ -166,6 +175,7 @@ export function describeJobUpdate(previous: Job | undefined, next: Job): string 
     return `Job moved to ${next.date}${next.time ? ` · ${next.time}` : ""}.`;
   }
   if (previous.status !== next.status) {
+    if (next.status === "completed") return "Job completed.";
     return `Job moved to ${next.status.replace("-", " ")}.`;
   }
   return "Job saved.";
@@ -188,6 +198,8 @@ export function buildNextDemoJob(job: Job, nextId: string): Job | null {
     time: schedule.time,
     dateKey: schedule.dateKey,
     photos: [],
+    fieldNotes: [],
+    quoteId: undefined,
     displayName: formatJobDisplayName({
       client: job.client,
       address: job.address,
@@ -196,4 +208,58 @@ export function buildNextDemoJob(job: Job, nextId: string): Job | null {
       date: schedule.date,
     }),
   };
+}
+
+export function materializeDemoVisits(jobs: Job[], visit: Job, now = new Date()): Job[] {
+  const seriesId = visit.recurringServiceId ?? visit.id;
+  const series = jobs.filter((entry) => entry.recurringServiceId === seriesId);
+  const template = series.find((entry) => entry.recurringSlot === 0) ?? visit;
+  const anchor = series.reduce((mostRecent, entry) =>
+    entry.demoSeriesAnchor && entry.demoSeriesAnchor.slot > mostRecent.slot ? entry.demoSeriesAnchor : mostRecent,
+    template.demoSeriesAnchor ?? { dateKey: template.plannedDateKey ?? template.dateKey, slot: 0 });
+  const start = dateKeyToIso(anchor.dateKey);
+  if (!start || !isRepeatingRecurrence(template.recurrence)) return jobs;
+  const registered = template.recurringServiceId ? jobs : jobs.map((entry) => entry.id === template.id ? {
+    ...entry, recurringServiceId: seriesId, recurringSlot: 0, plannedDateKey: anchor.dateKey, demoSeriesAnchor: anchor,
+  } : entry);
+  const horizon = formatBrisbaneSchedule(new Date(now.getTime() + 42 * 86_400_000).toISOString()).dateKey.slice(0, 10);
+  const today = formatBrisbaneSchedule(now.toISOString()).dateKey.slice(0, 10);
+  const maxSlot = series.reduce((maximum, entry) => Math.max(maximum, entry.recurringSlot ?? 0), 0);
+  const created: Job[] = [];
+
+  for (let slot = maxSlot + 1; slot <= maxSlot + 3650; slot += 1) {
+    const iso = nextScheduledIso(start, template.recurrence, slot - anchor.slot);
+    if (!iso) break;
+    const schedule = formatBrisbaneSchedule(iso);
+    const date = schedule.dateKey.slice(0, 10);
+    if (date > horizon) break;
+    if (date < today) continue;
+    created.push(withDisplayName({
+      ...template, ...schedule, id: `${seriesId}-visit-${slot}`, status: "scheduled",
+      recurringServiceId: seriesId, recurringSlot: slot, plannedDateKey: schedule.dateKey, demoSeriesAnchor: anchor,
+      notes: "", photos: [], fieldNotes: [], quoteId: null, jobRequestId: null,
+    }));
+  }
+  return [...registered, ...created];
+}
+
+export function moveDemoFutureVisits(jobs: Job[], visit: Job, dateKey: string): Job[] {
+  const start = dateKeyToIso(dateKey);
+  if (!start || !visit.recurringServiceId || visit.recurringSlot === undefined) throw new Error("Choose a date for this recurring service.");
+  const seriesId = visit.recurringServiceId;
+  const slot = visit.recurringSlot;
+  if (jobs.some((entry) => entry.recurringServiceId === seriesId
+    && ((entry.recurringSlot ?? 0) > slot && entry.status === "completed"
+      || (entry.recurringSlot ?? 0) < slot && (entry.plannedDateKey ?? "") >= dateKey))) {
+    throw new Error("Choose a date after the earlier planned visits and a visit after the last completed visit.");
+  }
+  const anchor = { dateKey, slot };
+  const updated = jobs.map((entry) => {
+    if (entry.recurringServiceId !== seriesId || (entry.recurringSlot ?? 0) < slot
+      || entry.status === "completed" || entry.status === "cancelled") return entry;
+    const planned = formatBrisbaneSchedule(nextScheduledIso(start, visit.recurrence, (entry.recurringSlot ?? 0) - slot) ?? start);
+    const scheduled = entry.dateKey || entry.id === visit.id ? applyJobSchedule(entry, planned.dateKey) : entry;
+    return { ...scheduled, plannedDateKey: planned.dateKey, demoSeriesAnchor: anchor };
+  });
+  return materializeDemoVisits(updated, visit);
 }

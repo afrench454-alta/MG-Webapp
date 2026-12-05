@@ -1,8 +1,10 @@
 import type { ServiceCategory } from "./data/service-catalog";
+import type { InlineClientInput } from "./data/inline-client";
 
 export type { ServiceCategory } from "./data/service-catalog";
 
 export type ConsoleRoute =
+  | "today"
   | "dashboard"
   | "joseph"
   | "clients"
@@ -59,6 +61,13 @@ export function formatLineQuantity(
 
 export type Quote = {
   id: string;
+  updatedAt?: string;
+  issueDate?: string;
+  validUntil?: string | null;
+  reference?: string;
+  terms?: string;
+  revisionOfQuoteId?: string | null;
+  issuerSnapshot?: Pick<BusinessProfile, "name" | "abn" | "email" | "phone" | "website">;
   documentNumber?: string;
   clientId?: string;
   serviceAddressId?: string | null;
@@ -77,7 +86,55 @@ export type Quote = {
   items: LineItem[];
 };
 
+export type InvoicePaymentMethod = "cash" | "bank_transfer" | "card_external" | "cheque" | "other";
+
+export type InvoicePayment = {
+  id: string;
+  idempotencyKey?: string;
+  kind: "receipt" | "reversal" | "refund";
+  status: "recorded" | "voided" | "refunded";
+  amount: number;
+  paidOn: string;
+  method: InvoicePaymentMethod;
+  reference?: string;
+  receiptId?: string;
+  reason?: string;
+};
+
+export type InvoiceSnapshot = {
+  clientName: string;
+  billingName?: string;
+  billingAddress?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  serviceAddresses: string[];
+  issuer: BusinessProfile;
+};
+
 export type Invoice = {
+  requestId?: string | null;
+  issueDate?: string;
+  draftVersion?: number;
+  subtotal?: number;
+  taxTotal?: number;
+  total?: number;
+  amountPaid?: number;
+  balanceDue?: number;
+  payments?: InvoicePayment[];
+  duplicateSource?: boolean;
+  replacesInvoiceId?: string | null;
+  correctionReason?: string;
+  snapshot?: InvoiceSnapshot | null;
+  billingName?: string;
+  billingAddress?: string;
+  recipientName?: string;
+  recipientEmail?: string;
+  reference?: string;
+  serviceDate?: string | null;
+  serviceAddresses?: string[];
+  terms?: string;
+  internalNotes?: string;
+  paymentInstructions?: string;
   id: string;
   documentNumber?: string;
   clientId?: string;
@@ -108,6 +165,8 @@ export type BusinessProfile = {
   paymentTo: string;
   bsb: string;
   accountNumber: string;
+  invoiceGstRegistered?: boolean;
+  invoiceTaxRate?: number;
 };
 
 export const businessProfile: BusinessProfile = {
@@ -119,6 +178,8 @@ export const businessProfile: BusinessProfile = {
   paymentTo: "",
   bsb: "",
   accountNumber: "",
+  invoiceGstRegistered: false,
+  invoiceTaxRate: 0,
 };
 
 export const quoteTerms = "This quotation is an estimate only. Any unforeseen costs, additional materials, or extra labour required may result in additional charges. The client will be notified before any changes or additional work is carried out.";
@@ -127,6 +188,8 @@ export const invoiceTerms = "Invoices due upon completion have a grace period of
 
 export type Job = {
   id: string;
+  updatedAt?: string;
+  quoteId?: string | null;
   displayName: string;
   clientId?: string;
   serviceAddressId?: string | null;
@@ -142,10 +205,17 @@ export type Job = {
   status: JobStatus;
   notes: string;
   recurrence: string;
+  recurringServiceId?: string;
+  recurringSlot?: number;
+  plannedDateKey?: string;
+  demoSeriesAnchor?: { dateKey: string; slot: number };
   assigneeIds: string[];
   assignees: string[];
   photos: JobPhoto[];
+  fieldNotes?: JobFieldNote[];
 };
+
+export type JobFieldNote = { id: string; body: string; author: string; created: string };
 
 export type TeamMember = {
   id: string;
@@ -212,6 +282,7 @@ export type JobRequest = {
   category: string;
   scope: string;
   status: "New" | "Qualified" | "Quoting" | "Scheduled" | "Closed" | "Rejected";
+  previousStatus?: "New" | "Qualified" | "Quoting" | "Scheduled" | null;
   created: string;
   scheduled?: string;
   visit?: string;
@@ -229,8 +300,9 @@ export function markRequestScheduled(
 }
 
 export type JobRequestDraft = {
-  clientId: string;
-  propertyId: string;
+  clientId?: string;
+  propertyId?: string;
+  inlineClient?: InlineClientInput;
   category: ServiceCategory;
   serviceDetail?: string;
   scope: string;
@@ -281,11 +353,19 @@ export function money(value: number): string {
   return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(value);
 }
 
+function lineSubtotalCents(item: LineItem): number {
+  // Match PostgreSQL three-decimal quantities, two-decimal prices and per-line rounding.
+  const thousandths = Math.round(Number(item.quantity || 0) * 1000);
+  const unitPriceCents = Math.round(Number(item.rate || 0) * 100);
+  return Math.round((thousandths * unitPriceCents) / 1000);
+}
+
+export function lineItemSubtotal(item: LineItem): number {
+  return lineSubtotalCents(item) / 100;
+}
+
 export function quoteTotals(items: LineItem[], discount = 0, taxRate = 0) {
-  const subtotal = items.reduce(
-    (sum, item) => sum + Number(item.quantity || 0) * Number(item.rate || 0),
-    0,
-  );
+  const subtotal = items.reduce((sum, item) => sum + lineSubtotalCents(item), 0) / 100;
   const discountedSubtotal = Math.max(0, subtotal - Math.max(0, discount));
   const tax = discountedSubtotal * Math.max(0, taxRate);
   return { subtotal, discount: Math.max(0, discount), taxRate: Math.max(0, taxRate), tax, total: discountedSubtotal + tax };

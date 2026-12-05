@@ -34,6 +34,9 @@ test("routing: isPublicPath correctly identifies public endpoints", () => {
 test("routing: getSafeReturnPath prevents open redirect attacks", () => {
   assert.equal(getSafeReturnPath("https://evil.com"), "/");
   assert.equal(getSafeReturnPath("//evil.com"), "/");
+  assert.equal(getSafeReturnPath("/folder/..//evil.com"), "/");
+  assert.equal(getSafeReturnPath("/%2e%2e//evil.com"), "/");
+  assert.equal(getSafeReturnPath(["/clients", "/jobs"]), "/");
   assert.equal(getSafeReturnPath("javascript:alert(1)"), "/");
   assert.equal(getSafeReturnPath("/clients?status=Active"), "/clients?status=Active");
   assert.equal(getSafeReturnPath("/sign-in"), "/");
@@ -183,7 +186,9 @@ test("contracts: invoiceDraftSchema validates single and multi-property invoices
   const validInvoice = {
     clientId: VALID_UUID,
     propertyId: ANOTHER_UUID,
-    dueDays: 7,
+    idempotencyKey: ANOTHER_UUID,
+    issueDate: "2026-08-21",
+    dueDate: "2026-08-28",
     notes: "Payment due upon completion",
     items: [
       { description: "Mowing & Edging", quantity: 1, rate: 120 },
@@ -202,6 +207,7 @@ test("contracts: invoiceDraftSchema validates single and multi-property invoices
   const editableDraft = invoiceDraftSchema.safeParse({
     ...validInvoice,
     id: VALID_UUID,
+    expectedVersion: 1,
   });
   assert.equal(editableDraft.success, true);
 });
@@ -353,4 +359,13 @@ test("contracts: questionnaire fields keep conditional visibility from the store
   });
   assert.deepEqual(field.showWhen, showWhen);
   assert.equal(field.required, true);
+});
+
+import { quoteStatusUpdateSchema } from "../../src/features/console/data/operations-contract";
+
+test("quote status changes require the exact reviewed timestamp including subsecond precision", () => {
+  const quote = { id: "cb000000-0000-4000-8000-000000000001", status: "Accepted" };
+  assert.equal(quoteStatusUpdateSchema.safeParse(quote).success, false);
+  const expectedUpdatedAt = "2026-11-19T08:05:06.987654+00:00";
+  assert.equal(quoteStatusUpdateSchema.parse({ ...quote, expectedUpdatedAt }).expectedUpdatedAt, expectedUpdatedAt);
 });

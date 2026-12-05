@@ -235,6 +235,12 @@ export function SettingsView({
                 disabled={!canManage || pending}
               />
             </Field>
+            <label className="checkbox-row">
+              <input type="checkbox" checked={details.invoiceGstRegistered ?? false}
+                onChange={(event) => setDetails((current) => ({ ...current, invoiceGstRegistered: event.target.checked }))}
+                disabled={!canManage || pending} />
+              <span>Business is registered for GST</span>
+            </label>
             {canManage ? (
               <div className="dialog-actions">
                 <Button icon={Save} type="submit" disabled={pending}>

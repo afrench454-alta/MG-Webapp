@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   canCreateInvoiceFromQuote,
   draftInvoiceFromQuote,
+  draftInvoiceFromJob,
   liveInvoiceForQuote,
 } from "../../src/features/console/data/quote-invoice";
 import type { Client, Invoice, Job, Quote } from "../../src/features/console/domain";
@@ -125,4 +126,13 @@ test("draftInvoiceFromQuote copies items so quote edits stay independent", () =>
 test("liveInvoiceForQuote ignores voided invoices", () => {
   assert.equal(liveInvoiceForQuote(quote(), [invoice({ documentStatus: "Void" })]), undefined);
   assert.equal(liveInvoiceForQuote(quote(), [invoice()])?.id, "inv-1");
+});
+
+test("completed visits prefill prices only from their accepted quote", () => {
+  const visit = { ...job(), quoteId: QUOTE_ID };
+  const accepted = quote();
+  assert.deepEqual(draftInvoiceFromJob(visit, [accepted]).items, accepted.items);
+  assert.equal(draftInvoiceFromJob(visit, [accepted]).quoteId, QUOTE_ID);
+  assert.equal(draftInvoiceFromJob(visit, [{ ...accepted, status: "Draft" }]).items?.[0].rate, "");
+  assert.equal(draftInvoiceFromJob(visit, [{ ...accepted, serviceAddressId: null }]).items?.[0].rate, "");
 });

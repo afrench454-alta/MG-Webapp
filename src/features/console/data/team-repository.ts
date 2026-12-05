@@ -144,7 +144,7 @@ export async function getBusinessProfile(
 
   const settingsResult = await supabase
     .from("business_settings")
-    .select("payment_to, bsb, account_number")
+    .select("payment_to, bsb, account_number, invoice_gst_registered, default_tax_rate")
     .eq("business_id", context.businessId)
     .maybeSingle();
 
@@ -155,11 +155,15 @@ export async function getBusinessProfile(
           payment_to: z.string().nullable().optional(),
           bsb: z.string().nullable().optional(),
           account_number: z.string().nullable().optional(),
+          invoice_gst_registered: z.boolean().optional(),
+          default_tax_rate: z.coerce.number().optional(),
         })
         .passthrough()
         .safeParse(settingsResult.data || {});
 
   return {
+    invoiceGstRegistered: settings?.success && settings.data.invoice_gst_registered === true,
+    invoiceTaxRate: settings?.success && settings.data.invoice_gst_registered ? settings.data.default_tax_rate ?? 0 : 0,
     name: business.name || businessProfile.name,
     abn: business.abn || businessProfile.abn,
     email: business.email || businessProfile.email,
@@ -198,6 +202,7 @@ export async function updateBusinessProfile(
       payment_to: input.paymentTo || null,
       bsb: input.bsb || null,
       account_number: input.accountNumber || null,
+      invoice_gst_registered: input.invoiceGstRegistered,
     })
     .eq("business_id", context.businessId);
   if (

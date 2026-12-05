@@ -7,19 +7,22 @@ import { requireBusinessContext } from "@/lib/supabase/business";
 
 import {
   invoiceDraftSchema,
-  invoicePaymentStatusSchema,
+  invoicePaymentSchema,
   jobAssignmentsSchema,
+  jobNoteSchema,
   jobUpdateSchema,
   quoteDraftSchema,
-  quoteStatusSchema,
+  quoteStatusUpdateSchema,
   scheduleJobSchema,
   type DeleteActionResult,
+  type DeleteQuoteResult,
   type InvoiceActionResult,
   type JobActionResult,
   type JobPhotoActionResult,
   type QuoteActionResult,
 } from "./operations-contract";
 import {
+  addJobNote,
   createInvoice,
   createQuote,
   deleteInvoice,
@@ -27,11 +30,14 @@ import {
   deleteJobPhoto,
   deleteQuote,
   finalizeInvoice,
+  getJob,
   markInvoiceAsSent,
+  reviseQuote,
   scheduleJob,
   updateInvoice,
   updateInvoicePayment,
   updateJob,
+  refreshRecurringVisits,
   updateJobAssignments,
   updateQuote,
   updateQuoteStatus,
@@ -39,6 +45,7 @@ import {
   voidIssuedInvoice,
 } from "./operations-repository";
 import { OperationsRuleError } from "./operations-rules";
+import { getClientById } from "./client-repository";
 
 function failure(error: unknown, fallback: string) {
   if (error instanceof z.ZodError) return "Check the details and try again.";
@@ -60,26 +67,40 @@ const manager = () => requireBusinessContext(["owner", "co_owner"]);
 
 export async function saveQuoteAction(input: unknown): Promise<QuoteActionResult> {
   const parsed = quoteDraftSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: failure(parsed.error, "Quote details are invalid.") };
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Quote details are invalid." };
   try {
     const context = await manager();
     const quote = parsed.data.id
       ? await updateQuote(context, parsed.data)
       : await createQuote(context, parsed.data);
+    const client = parsed.data.inlineClient && quote.clientId ? await getClientById(context, quote.clientId) : undefined;
+    const job = parsed.data.directJobId ? await getJob(context, parsed.data.directJobId) : undefined;
     revalidatePath("/");
-    return { ok: true, quote };
+    return { ok: true, quote, client, job };
   } catch (error) {
     console.error("Quote save failed", error);
     return { ok: false, message: failure(error, "The quote could not be saved.") };
   }
 }
 
-export async function updateQuoteStatusAction(id: string, status: unknown): Promise<QuoteActionResult> {
-  const parsedId = idSchema.safeParse(id);
-  const parsedStatus = quoteStatusSchema.safeParse(status);
-  if (!parsedId.success || !parsedStatus.success) return { ok: false, message: "The quote update was invalid." };
+export async function reviseQuoteAction(id: string): Promise<QuoteActionResult> {
+  const parsed = idSchema.safeParse(id);
+  if (!parsed.success) return { ok: false, message: "The quote identifier was invalid." };
   try {
-    const quote = await updateQuoteStatus(await manager(), parsedId.data, parsedStatus.data);
+    const quote = await reviseQuote(await manager(), parsed.data);
+    revalidatePath("/");
+    return { ok: true, quote };
+  } catch (error) {
+    return { ok: false, message: failure(error, "The revision could not be created.") };
+  }
+}
+
+export async function updateQuoteStatusAction(input: unknown): Promise<QuoteActionResult> {
+  const parsed = quoteStatusUpdateSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: "Reload the page and review the quote before changing its status." };
+  const { id, status, expectedUpdatedAt } = parsed.data;
+  try {
+    const quote = await updateQuoteStatus(await manager(), id, status, expectedUpdatedAt);
     revalidatePath("/");
     return { ok: true, quote };
   } catch (error) {
@@ -87,13 +108,13 @@ export async function updateQuoteStatusAction(id: string, status: unknown): Prom
   }
 }
 
-export async function deleteQuoteAction(id: string): Promise<DeleteActionResult> {
+export async function deleteQuoteAction(id: string): Promise<DeleteQuoteResult> {
   const parsed = idSchema.safeParse(id);
   if (!parsed.success) return { ok: false, message: "The quote identifier was invalid." };
   try {
-    const deletedId = await deleteQuote(await manager(), parsed.data);
+    const deleted = await deleteQuote(await manager(), parsed.data);
     revalidatePath("/");
-    return { ok: true, id: deletedId };
+    return { ok: true, ...deleted };
   } catch (error) {
     return { ok: false, message: failure(error, "The quote could not be deleted.") };
   }
@@ -101,11 +122,13 @@ export async function deleteQuoteAction(id: string): Promise<DeleteActionResult>
 
 export async function scheduleJobAction(input: unknown): Promise<JobActionResult> {
   const parsed = scheduleJobSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: failure(parsed.error, "Schedule details are invalid.") };
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Schedule details are invalid." };
   try {
-    const job = await scheduleJob(await manager(), parsed.data);
+    const context = await manager();
+    const job = await scheduleJob(context, parsed.data);
+    const client = parsed.data.inlineClient && job.clientId ? await getClientById(context, job.clientId) : undefined;
     revalidatePath("/");
-    return { ok: true, job };
+    return { ok: true, job, client };
   } catch (error) {
     return { ok: false, message: failure(error, "The job could not be scheduled.") };
   }
@@ -115,11 +138,20 @@ export async function updateJobAction(input: unknown): Promise<JobActionResult> 
   const parsed = jobUpdateSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: failure(parsed.error, "Job details are invalid.") };
   try {
-    const { job, nextJob } = await updateJob(await requireBusinessContext(), parsed.data);
+    const result = await updateJob(await requireBusinessContext(), parsed.data);
     revalidatePath("/");
-    return { ok: true, job, nextJob };
+    return { ok: true, ...result };
   } catch (error) {
     return { ok: false, message: failure(error, "The job could not be updated.") };
+  }
+}
+
+export async function refreshRecurringVisitsAction() {
+  try {
+    const jobs = await refreshRecurringVisits(await requireBusinessContext());
+    return { ok: true as const, jobs };
+  } catch (error) {
+    return { ok: false as const, message: failure(error, "Future visits could not be refreshed. Reload to try again.") };
   }
 }
 
@@ -144,6 +176,18 @@ export async function updateJobAssignmentsAction(input: unknown): Promise<JobAct
     return { ok: true, job };
   } catch (error) {
     return { ok: false, message: failure(error, "The job assignments could not be saved.") };
+  }
+}
+
+export async function addJobNoteAction(input: unknown): Promise<JobActionResult> {
+  const parsed = jobNoteSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "The note is invalid." };
+  try {
+    const job = await addJobNote(await requireBusinessContext(), parsed.data);
+    revalidatePath("/");
+    return { ok: true, job };
+  } catch (error) {
+    return { ok: false, message: failure(error, "The field note could not be saved.") };
   }
 }
 
@@ -185,25 +229,27 @@ export async function deleteJobPhotoAction(jobId: string, photoId: string): Prom
 
 export async function saveInvoiceAction(input: unknown): Promise<InvoiceActionResult> {
   const parsed = invoiceDraftSchema.safeParse(input);
-  if (!parsed.success) return { ok: false, message: failure(parsed.error, "Invoice details are invalid.") };
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? "Invoice details are invalid." };
   try {
     const context = await manager();
     const invoice = parsed.data.id
       ? await updateInvoice(context, parsed.data)
       : await createInvoice(context, parsed.data);
     revalidatePath("/");
-    return { ok: true, invoice };
+    const client = parsed.data.inlineClient && invoice.clientId ? await getClientById(context, invoice.clientId) : undefined;
+    return { ok: true, invoice, client };
   } catch (error) {
     return { ok: false, message: failure(error, "The invoice could not be saved.") };
   }
 }
 
-export async function updateInvoicePaymentAction(id: string, status: unknown): Promise<InvoiceActionResult> {
-  const parsedId = idSchema.safeParse(id);
-  const parsedStatus = invoicePaymentStatusSchema.safeParse(status);
-  if (!parsedId.success || !parsedStatus.success) return { ok: false, message: "The invoice update was invalid." };
+export async function updateInvoicePaymentAction(input: unknown): Promise<InvoiceActionResult> {
+  const parsed = invoicePaymentSchema.safeParse(input);
+  if (!parsed.success || !idSchema.safeParse(parsed.data.invoiceId).success) {
+    return { ok: false, message: "Check the amount, date, method and any correction details." };
+  }
   try {
-    const invoice = await updateInvoicePayment(await manager(), parsedId.data, parsedStatus.data);
+    const invoice = await updateInvoicePayment(await manager(), parsed.data);
     revalidatePath("/");
     return { ok: true, invoice };
   } catch (error) {
@@ -211,11 +257,11 @@ export async function updateInvoicePaymentAction(id: string, status: unknown): P
   }
 }
 
-export async function finalizeInvoiceAction(id: string): Promise<InvoiceActionResult> {
-  const parsed = idSchema.safeParse(id);
-  if (!parsed.success) return { ok: false, message: "The invoice identifier was invalid." };
+export async function finalizeInvoiceAction(id: string, expectedVersion: number): Promise<InvoiceActionResult> {
+  const parsed = z.tuple([idSchema, z.number().int().positive()]).safeParse([id, expectedVersion]);
+  if (!parsed.success) return { ok: false, message: "Reload the invoice before issuing." };
   try {
-    const invoice = await finalizeInvoice(await manager(), parsed.data);
+    const invoice = await finalizeInvoice(await manager(), ...parsed.data);
     revalidatePath("/");
     return { ok: true, invoice };
   } catch (error) {

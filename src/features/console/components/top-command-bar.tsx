@@ -290,7 +290,7 @@ export function TopCommandBar({
               setQuery(event.target.value);
               setSearchOpen(true);
             }}
-            placeholder="Search clients, properties, jobs, quotes, or invoices..."
+            placeholder="Search console"
           />
           {query ? (
             <button
@@ -371,7 +371,7 @@ export function TopCommandBar({
         <button
           type="button"
           className={`top-command-bar__bell ${alertsOpen ? "is-active" : ""}`}
-          aria-label="Operational alerts"
+          aria-label={alertCount > 0 ? `Operational alerts, ${alertCount} urgent` : "Operational alerts"}
           aria-expanded={alertsOpen}
           aria-controls="operational-alerts-drawer"
           onClick={onToggleAlerts}
@@ -387,6 +387,7 @@ export function TopCommandBar({
             <button
               type="button"
               className="button button--primary top-command-bar__quick-btn"
+              aria-label="Quick Create"
               aria-expanded={quickCreateOpen}
               onClick={() => setQuickCreateOpen((open) => !open)}
             >
