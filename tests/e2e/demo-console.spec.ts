@@ -357,3 +357,25 @@ test("reschedules one recurring visit before moving future visits", async ({ pag
   await expect(page.getByText("Future visits rescheduled.")).toBeVisible();
   await expect(dialog.getByRole("button", { name: /10:00 am/ }).first()).toBeVisible();
 });
+
+test("keeps job details and actions full-width across desktop board sizes", async ({ page }) => {
+  for (const width of [820, 1024, 1280, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/?demo=populated&view=jobs");
+    const board = page.getByRole("region", { name: "Job board" });
+    await expect(board).toBeVisible();
+    const cards = await board.locator(".job-card").evaluateAll((entries) => entries.map((card) => ({
+      width: card.clientWidth,
+      details: card.querySelector(".job-card__open")!.clientWidth,
+      actions: card.querySelector(".job-card__field-footer")!.clientWidth,
+      contentWidth: card.scrollWidth,
+    })));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      expect(card.width).toBeGreaterThanOrEqual(220);
+      expect(card.details).toBe(card.width);
+      expect(card.actions).toBe(card.width);
+      expect(card.contentWidth).toBeLessThanOrEqual(card.width + 1);
+    }
+  }
+});

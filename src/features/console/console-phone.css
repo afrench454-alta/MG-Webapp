@@ -167,21 +167,6 @@ html[data-phone="true"] .mobile-agenda {
   gap: 10px;
 }
 
-html[data-phone="true"] .job-board,
-html[data-phone="true"] .job-board--done {
-  display: grid;
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: min(82vw, 320px);
-  gap: 12px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x mandatory;
-  margin-inline: -16px;
-  padding: 2px 16px 10px;
-  -webkit-overflow-scrolling: touch;
-}
-
 /* P1 field-ops: 44px targets, iOS dialog height, reduced motion.
    Scoped to html[data-phone] so desktop console.css is unchanged. */
 html[data-phone="true"] .icon-button {
@@ -221,21 +206,6 @@ html[data-phone="true"] .dialog {
   gap: 12px;
   min-width: 0;
   margin-block: 16px 24px;
-}
-
-.field-job-list .job-card,
-.field-job-list .job-card__open {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.field-job-list .job-card__open {
-  padding: 12px;
-}
-
-.field-job-list .job-card__field-footer {
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .field-job-list .job-card__action-btn,
